@@ -79,7 +79,43 @@ Copy-Item .env.example .env
 
 对应代码：`AppPrefsSerializer.defaultValue` 和 `newDefaultAppPrefs()` 都改读 `BuildConfig.DESKFLOW_*`。
 
-## 九、构建
+## 九、UHID 虚拟 HID（可选，但推荐）
+
+无障碍手势在这台鸿蒙平板上不可靠（`continueStroke` 无效、合成手势会被系统手势区吞掉），
+所以另外做了一条**系统级**的输入通道：
+
+```
+电脑键鼠 → Deskflow → 平板客户端 → 127.0.0.1:24801 → UHID 桥接 → /dev/uhid → Android 输入栈
+```
+
+桥接进程（`tools/uhid/UhidBridge.java`）以 **shell 身份** 通过 `app_process` 运行，
+在 `/dev/uhid` 上创建一个复合 HID 设备（鼠标 + 键盘），Android 会把它们识别成两个真正的 USB 设备：
+
+```
+Deskflow Virtual Input Mouse     BTN_MOUSE / REL_X / REL_Y / REL_WHEEL
+Deskflow Virtual Input Keyboard  KEY_A ... KEY_ENTER ...
+```
+
+客户端连上桥接后自动切换：**隐藏自绘指针、改用系统光标**，鼠标/键盘事件直接写 HID，
+不再走无障碍注入。于是拖拽、滚轮、长按、双击拖动全部是 Android 原生行为。
+
+启动方式（平板每次重启后需执行一次）：
+
+```powershell
+pwsh -File tools/uhid/build-and-start.ps1
+```
+
+脚本会编译、推送、杀掉旧进程、关闭幻影进程清理，然后启动桥接。
+
+使用 UHID 时建议把平板默认输入法切回系统自带的（中文输入才正常）：
+
+```powershell
+adb shell ime set com.huawei.ohos.inputmethod/com.android.inputmethod.latin.LatinIME
+```
+
+桥接没启动时，客户端会自动退回原来的无障碍注入逻辑。
+
+## 十、构建
 
 ```powershell
 pwsh -File tools/gen-client-cert.ps1        # 首次构建前必须执行

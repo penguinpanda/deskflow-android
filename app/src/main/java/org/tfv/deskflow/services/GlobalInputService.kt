@@ -190,6 +190,11 @@ class GlobalInputService : AccessibilityService() {
   private var mouseEventCount = 0
   private var keyEventCount = 0
   private var wheelAccumulator = 0
+
+  /** 虚拟 HID 桥接，连上后所有输入都走系统原生输入栈。 */
+  private val uhidBridge = UhidBridgeClient()
+  private var uhidX = -1
+  private var uhidY = -1
   private var lastGestureAt = 0L
   private var lastGestureLabel = ""
   private val logWarnedNoOverlay = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -293,6 +298,9 @@ class GlobalInputService : AccessibilityService() {
 
   @SuppressLint("NewApi")
   private fun checkIMESetup() {
+    // With the virtual HID keyboard the tablet keeps its own IME (pinyin, etc.),
+    // so do not force the Deskflow keyboard into the foreground.
+    if (uhidBridge.isConnected) return
     val kbOpen = isKeyboardOpened
     val kbWasOpen = keyboardWasOpen.load()
     if (!kbOpen) {
@@ -366,6 +374,7 @@ class GlobalInputService : AccessibilityService() {
 
     createNotificationChannel()
 
+    uhidBridge.start()
     keyboardManager = GlobalKeyboardManager(this)
     serviceScope.launch {
       keyboardManager.actionFlow.collect { action ->
@@ -468,6 +477,54 @@ class GlobalInputService : AccessibilityService() {
    * events and pass them to the keyboard manager.
    * > Example: Used for handling key presses in the global input service.
    */
+  private fun hidePointerOverlay() {
+    if (!mousePointerVisible) return
+    try {
+      windowManager.removeView(mousePointerView)
+    } catch (_: Exception) {}
+    mousePointerVisible = false
+    log.info { "pointer overlay hidden, native HID cursor takes over" }
+  }
+
+  /** Feed the event into the virtual USB mouse instead of synthesising touch gestures. */
+  private fun forwardMouseToHid(event: MouseEvent) {
+    if (mousePointerVisible) hidePointerOverlay()
+    when (event.type) {
+      MouseEvent.Type.Move -> {
+        uhidX = event.x
+        uhidY = event.y
+        uhidBridge.moveTo(uhidX, uhidY)
+      }
+      MouseEvent.Type.MoveRelative -> {
+        if (uhidX < 0 || uhidY < 0) {
+          uhidX = mousePointerLayout.x
+          uhidY = mousePointerLayout.y
+        }
+        val screen = getScreenSize()
+        uhidX = (uhidX + event.x).coerceIn(0, screen.px.width - 1)
+        uhidY = (uhidY + event.y).coerceIn(0, screen.px.height - 1)
+        uhidBridge.moveTo(uhidX, uhidY)
+      }
+      MouseEvent.Type.Down -> uhidBridge.button(1, true)
+      MouseEvent.Type.Up -> uhidBridge.button(1, false)
+      MouseEvent.Type.Wheel -> uhidBridge.wheel(event.y)
+    }
+  }
+
+  /** Feed the event into the virtual USB keyboard. */
+  private fun forwardKeyboardToHid(event: KeyboardEvent) {
+    uhidBridge.modifiers(UhidKeyMap.modifiersOf(event))
+    val usage = UhidKeyMap.usageFor(event.id.toInt()) ?: return
+    when (event.type) {
+      KeyboardEvent.Type.Down -> uhidBridge.key(usage, true)
+      KeyboardEvent.Type.Up -> uhidBridge.key(usage, false)
+      KeyboardEvent.Type.Repeat -> {
+        uhidBridge.key(usage, false)
+        uhidBridge.key(usage, true)
+      }
+    }
+  }
+
   /**
    * Ctrl+Space (or Alt+Space) switches between the Deskflow virtual keyboard and the previous
    * IME, so Chinese/English input on the tablet itself stays reachable.
@@ -495,6 +552,10 @@ class GlobalInputService : AccessibilityService() {
 
   private fun onKeyboardEvent(event: KeyboardEvent) {
     keyEventCount += 1
+    if (uhidBridge.isConnected) {
+      forwardKeyboardToHid(event)
+      return
+    }
     if (isImeToggleShortcut(event)) {
       toggleInputMethod()
       return
@@ -523,6 +584,7 @@ class GlobalInputService : AccessibilityService() {
     } catch (err: Exception) {
       log.warn(err) { "Unable to remove mouse pointer view" }
     }
+    uhidBridge.stop()
     log.info { "service destroyed (mouse events received=$mouseEventCount)" }
     super.onDestroy()
   }
@@ -731,6 +793,10 @@ class GlobalInputService : AccessibilityService() {
    */
   private fun onMouseEvent(event: MouseEvent) {
     mouseEventCount += 1
+    if (uhidBridge.isConnected) {
+      forwardMouseToHid(event)
+      return
+    }
     when (event.type) {
       MouseEvent.Type.Move,
       MouseEvent.Type.MoveRelative -> {

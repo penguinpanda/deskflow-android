@@ -82,7 +82,7 @@ public class UhidBridge {
                 lastX = x;
                 lastY = y;
                 if (dx == 0 && dy == 0) return;
-                sendMouse(dx, dy, 0);
+                sendMouseMoveSmooth(dx, dy);
                 break;
             }
             case "B": {
@@ -131,6 +131,25 @@ public class UhidBridge {
 
     static int clampByte(int value) {
         return Math.max(-127, Math.min(127, value));
+    }
+
+    /**
+     * Android applies pointer acceleration per input event, so one big REL report makes the cursor
+     * fly. Split the movement into small steps: each report is then seen as a slow move and the
+     * cursor tracks the finger much more naturally.
+     */
+    static void sendMouseMoveSmooth(int dx, int dy) throws IOException {
+        final int step = 12;
+        int remainingX = dx;
+        int remainingY = dy;
+        int guard = 0;
+        while ((remainingX != 0 || remainingY != 0) && guard++ < 200) {
+            int sx = Math.max(-step, Math.min(step, remainingX));
+            int sy = Math.max(-step, Math.min(step, remainingY));
+            sendMouse(sx, sy, 0);
+            remainingX -= sx;
+            remainingY -= sy;
+        }
     }
 
     static void sendMouse(int dx, int dy, int wheel) throws IOException {

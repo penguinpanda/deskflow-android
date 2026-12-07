@@ -14,8 +14,27 @@ A **near** fully functional [Deskflow (deskflow.org)](https://deskflow.org) clie
 > - 完整的**简体中文界面**
 > - 点击 / 拖拽 / 滚轮 / 长按的注入逻辑修复
 > - 连接稳定性：socket 空转、断线不重连、心跳误判断线
+> - **UHID 虚拟鼠标键盘**：通过 `/dev/uhid` 注册真实的 HID 设备，输入走 Android 原生输入栈，
+>   于是系统光标、实时拖拽、惯性滚动、原生长按、中文输入法全部可用（见下方「原生输入」）
+> - Windows 侧 adb 接口 GUID 修复 + 自愈计划任务，换 USB 口后自动恢复
 >
 > **完整说明见 [CHANGES-dbyw09.md](CHANGES-dbyw09.md)。**
+>
+> ### 原生输入（UHID）
+>
+> 无障碍注入只能"合成手势"，做不出系统光标和实时拖拽。本分支额外提供一个运行在
+> `app_process`（shell 身份）里的桥接进程，创建**虚拟 USB 鼠标 + 键盘**：
+>
+> ```
+> Deskflow → 客户端 → 127.0.0.1:24801 → UHID 桥接 → /dev/uhid → Android 原生输入
+> ```
+>
+> ```powershell
+> pwsh -File tools/uhid/build-and-start.ps1        # 平板重启后需要执行一次
+> pwsh -File tools/windows/install-watchdog.ps1    # Windows 侧自愈（管理员，一次即可）
+> ```
+>
+> 桥接不可用时客户端会自动退回无障碍注入，功能降级但不会断开。
 >
 > 构建前必须先执行：
 >
@@ -50,19 +69,26 @@ A **near** fully functional [Deskflow (deskflow.org)](https://deskflow.org) clie
 
 ## Features & Limitations
 
-- Shortcuts & Hotkeys  
+> 下面按**本分支（DBY-W09）**的实测状态描述；上游原文中已过时的限制一并更新了。
+
+- Shortcuts & Hotkeys
   - App Switching (`Command+Tab` or `Alt+Tab`)
   - Arrow keys for general navigation
   - `Escape` for `Back` functionality
-  - +++
+  - `Ctrl+Space` toggles the on-device input method
 - Clipboard integration
   - Text (of any kind) is supported
   - __Bitmap is **NOT** supported currently, but is next on the list__
-- Simple gesture support 
-  - Pull down on the status bar
-  - Pull up for all apps, etc
-- **Content Scrolling is not functional with gestures or click & drag, BUT arrow keys in many apps will work.**
-- **IMPORTANT: TLS is Supported, but individual client certificates are not.**  
+- Pointer & gestures
+  - **UHID 模式**：系统光标、实时拖拽、惯性滚动、原生长按/双击，全部由 Android 原生输入栈处理
+  - **无障碍回退模式**：指针为自绘箭头；拖拽在松手时重放整条轨迹（鸿蒙上 `continueStroke` 无声失效）
+- Content scrolling
+  - 滚轮可用（UHID 模式为原生滚轮；回退模式用 `ACTION_SCROLL` 节点滚动）
+- TLS / certificates
+  - 服务端与客户端的**双向 TLS 均支持**，每个设备一个客户端证书，指纹写入服务端 `trusted-clients`
+- Input method
+  - 键盘走 HID 时使用平板自己的输入法（华为拼音可正常出中文）
+  - 中文模式下输入法会把半角符号转成全角（`[` → `【`），需要英文符号时切英文模式
 
 ## Installation
 

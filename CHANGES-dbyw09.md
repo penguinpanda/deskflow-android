@@ -1,0 +1,68 @@
+# DBY-W09 适配说明（相对上游 jglanz/deskflow-android）
+
+本分支把 Deskflow Android 客户端适配到 **华为 MatePad 11（DBY-W09，Android 12 / HarmonyOS 4.2）**，
+并把它接进一套三设备（Windows / Ubuntu / 平板）共用键鼠的 Deskflow 网格里。
+
+## 一、构建适配
+
+- `minSdk` 从 34 降到 **31**，Android 12 可以安装
+- `iconics-typeface-library` 的 minSdk 同步降到 31
+- 输出 APK 增加 `--no-build-cache` 说明：本项目缓存被污染过，会产出缺少 app 模块类的 APK
+
+## 二、Android 12 兼容性修复（关键）
+
+上游代码用到了若干 **API 33 才有** 的方法，在 Android 12 上会抛 `NoSuchMethodError`。
+注意它是 `Error` 而不是 `Exception`，普通的 `catch (e: Exception)` 抓不住，会直接把进程打死。
+
+| 位置 | 问题方法 | 修复 |
+|---|---|---|
+| `ConnectionServiceClient.onMessage` | `Bundle.getSerializable(key, Class)` | 改用 `androidx.core.os.BundleCompat` |
+| `ConnectionService.setClipboardData` | 同上 | 同上 |
+| `GlobalInputService.checkIMESetup` | `InputMethodManager.getCurrentInputMethodInfo()` | API<33 时用 `Settings.Secure.DEFAULT_INPUT_METHOD` + `inputMethodList` 反查 |
+
+另外把 `onAccessibilityEvent()` / `onServiceConnected()` 整体包进 `try/catch (Throwable)`，
+避免以后再出现框架方法不匹配时把无障碍服务（连同鼠标指针窗口）整个带走。
+
+## 三、网络与连接
+
+- **selector 空转**：socket 长期注册 `OP_WRITE` 会让 `select()` 立刻返回，线程 100% CPU。
+  改为只在有数据待发时注册写事件，发完撤销。
+- **stop() 自锁**：读取线程在 EOF 时调用 `stop()`，而 `stop()` 会 `join()` 自己 → 永久阻塞，
+  表现为「界面还显示已连接、但永不重连」。加上同线程判断后恢复自动重连。
+- **keep-alive**：服务器不发周期心跳时，客户端 7 秒就主动断线。改为只告警不断线。
+
+## 四、双向 TLS
+
+Deskflow 服务端强制要求客户端证书。新增：
+
+- `app/src/main/java/org/tfv/deskflow/TlsClientIdentity.kt`：把 `res/raw` 里的 PEM 装进 KeyStore
+- `client/.../net/TlsIdentity.kt`：给 SSLEngine 提供 KeyManager/TrustManager
+- 私钥 **不入库**，用 `tools/gen-client-cert.ps1` 生成，指纹加入服务端 `trusted-clients`
+
+## 五、输入注入
+
+- 鼠标指针：`TYPE_ACCESSIBILITY_OVERLAY` 悬浮窗口
+- 点击：`dispatchGesture` 100ms 点按
+- 拖拽：按住时记录轨迹，松开后作为**单段笔画**回放（鸿蒙对 `continueStroke` 静默无效）
+- 滚轮：在光标位置合成上下滑动
+- 长按：按下超过 250ms 才移动时，路径开头重复起点，形成「先按住再拖」
+
+## 六、界面本地化
+
+- `res/values-zh/strings.xml`：完整简体中文
+- `res/raw-zh/global_actions_defaults.json`、`res/raw-zh/editor_actions_defaults.json`：快捷键名称中文
+- 跟随系统语言自动切换，英文仍为默认回退
+
+## 七、已知限制
+
+1. 拖拽不是实时的（松手后回放），鸿蒙限制
+2. 原地长按会被判成点击（判定只看位移，待修）
+3. PC 端中文输入法的候选词无法传递给平板（Deskflow 只转发按键）
+
+## 八、构建
+
+```powershell
+pwsh -File tools/gen-client-cert.ps1        # 首次构建前必须执行
+$env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.7.7-hotspot'
+.\gradlew.bat --no-daemon --no-build-cache assembleDebug
+```

@@ -61,7 +61,8 @@ android {
 
   defaultConfig {
     applicationId = "org.tfv.deskflow"
-    minSdk = 34
+    // HUAWEI DBY-W09 runs Android 12 / API 31.
+    minSdk = 31
 
     versionCode = projectVersionCode
     versionName = projectVersionName
@@ -306,3 +307,25 @@ class RenameAABAction : Action<Task> {
 }
 
 tasks.whenTaskAdded(RenameAABAction())
+
+// ---------------------------------------------------------------------------
+// TLS 客户端身份文件检查
+// 私钥不入库（见 .gitignore），首次构建前需要生成：
+//   pwsh -File tools/gen-client-cert.ps1
+// ---------------------------------------------------------------------------
+val requiredTlsFiles = listOf("deskflow_client_cert.pem", "deskflow_client_key.pem")
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+  doFirst {
+    val rawDir = file("src/main/res/raw")
+    val missing = requiredTlsFiles.filterNot { File(rawDir, it).exists() }
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "缺少 TLS 客户端证书: " + missing.joinToString() +
+          "。请先运行 pwsh -File tools/gen-client-cert.ps1，" +
+          "再把生成的 SHA-256 指纹加入服务端 trusted-clients。"
+      )
+    }
+  }
+}
+

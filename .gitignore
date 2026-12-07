@@ -9,3 +9,11 @@ release
 *.aar
 
 local.properties
+
+# TLS client identity is generated per install, never commit the private key
+app/src/main/res/raw/deskflow_client_key.pem
+app/src/main/res/raw/deskflow_client_cert.pem
+*.pem
+!**/src/test/**/*.pem
+*.jks
+*.keystore

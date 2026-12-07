@@ -2,6 +2,31 @@
 
 A **near** fully functional [Deskflow (deskflow.org)](https://deskflow.org) client for Android devices.
 
+> ## ⚠️ 本分支：华为 DBY-W09 / Android 12 适配
+>
+> 这个 fork 在原项目基础上做了针对性改造，用于把**华为 MatePad 11（DBY-W09，Android 12 / HarmonyOS 4.2）**
+> 接进一套 Windows + Ubuntu + 平板的 Deskflow 键鼠共享网格。
+>
+> 主要改动：
+>
+> - 支持 **Android 12**（上游要求 Android 14），并修复了三个只在 API 33+ 存在的调用导致的崩溃
+> - **双向 TLS 客户端证书**（Deskflow 1.27 强制要求）
+> - 完整的**简体中文界面**
+> - 点击 / 拖拽 / 滚轮 / 长按的注入逻辑修复
+> - 连接稳定性：socket 空转、断线不重连、心跳误判断线
+>
+> **完整说明见 [CHANGES-dbyw09.md](CHANGES-dbyw09.md)。**
+>
+> 构建前必须先执行：
+>
+> ```powershell
+> Copy-Item .env.example .env      # 填写自己的屏幕名 / 服务端地址
+> pwsh -File tools/gen-client-cert.ps1
+> .\gradlew.bat --no-daemon --no-build-cache assembleDebug
+> ```
+>
+> 私钥、`.env` 均不入库。
+
 > NOTE: Everything here in, assumes you already use Deskflow on your desktop &
 > know how to configure a client/screen
 

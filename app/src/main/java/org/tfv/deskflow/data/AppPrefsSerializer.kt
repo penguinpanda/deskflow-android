@@ -27,6 +27,7 @@ package org.tfv.deskflow.data
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.Serializer
 import io.github.oshai.kotlinlogging.Level
+import org.tfv.deskflow.BuildConfig
 import org.tfv.deskflow.client.models.SERVER_DEFAULT_ADDRESS
 import org.tfv.deskflow.client.models.SERVER_DEFAULT_PORT
 import org.tfv.deskflow.client.models.SERVER_DEFAULT_SCREEN_NAME
@@ -47,11 +48,11 @@ object AppPrefsSerializer : Serializer<AppPrefs> {
         }
 
         screen = screenConfig {
-            name = "dby-w09"
+            name = BuildConfig.DESKFLOW_SCREEN_NAME
             server = serverConfig {
-                address = "192.168.31.35"
-                port = 24800
-                useTls = true
+                address = BuildConfig.DESKFLOW_SERVER_ADDRESS
+                port = BuildConfig.DESKFLOW_SERVER_PORT
+                useTls = BuildConfig.DESKFLOW_USE_TLS
             }
         }
     }

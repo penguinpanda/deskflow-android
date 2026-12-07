@@ -30,6 +30,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.tfv.deskflow.BuildConfig
 import org.tfv.deskflow.data.appPrefsStore
 import org.tfv.deskflow.data.models.AppPrefs
 import org.tfv.deskflow.data.models.AppPrefs.ActionsConfig
@@ -40,11 +41,11 @@ import org.tfv.deskflow.data.models.copy
 fun newDefaultAppPrefs(): AppPrefs {
     return AppPrefs.getDefaultInstance().copy {
         screen = screen.copy {
-            name = "dby-w09"
+            name = BuildConfig.DESKFLOW_SCREEN_NAME
             server = server.copy {
-                address = "192.168.31.35"
-                port = 24800
-                useTls = true
+                address = BuildConfig.DESKFLOW_SERVER_ADDRESS
+                port = BuildConfig.DESKFLOW_SERVER_PORT
+                useTls = BuildConfig.DESKFLOW_USE_TLS
             }
         }
         actions = actions.copy {

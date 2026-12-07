@@ -59,7 +59,27 @@ Deskflow 服务端强制要求客户端证书。新增：
 2. 原地长按会被判成点击（判定只看位移，待修）
 3. PC 端中文输入法的候选词无法传递给平板（Deskflow 只转发按键）
 
-## 八、构建
+## 八、本地配置（.env）
+
+屏幕名、服务端地址等属于个人环境的值**不写死在代码里**，改为构建期从仓库根目录的 `.env` 注入 `BuildConfig`：
+
+| 键 | 说明 | 缺省值 |
+|---|---|---|
+| `DESKFLOW_SCREEN_NAME` | 平板在 Deskflow 网格中的屏幕名 | `Deskflow-Android` |
+| `DESKFLOW_SERVER_ADDRESS` | 服务端 IP / 主机名 | 空 |
+| `DESKFLOW_SERVER_PORT` | 服务端端口 | `24800` |
+| `DESKFLOW_USE_TLS` | 是否双向 TLS | `true` |
+
+`.env` 已被 `.gitignore` 忽略，仓库里只有 `.env.example`。首次构建：
+
+```powershell
+Copy-Item .env.example .env
+# 按自己的环境修改 .env
+```
+
+对应代码：`AppPrefsSerializer.defaultValue` 和 `newDefaultAppPrefs()` 都改读 `BuildConfig.DESKFLOW_*`。
+
+## 九、构建
 
 ```powershell
 pwsh -File tools/gen-client-cert.ps1        # 首次构建前必须执行

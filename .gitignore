@@ -17,3 +17,7 @@ app/src/main/res/raw/deskflow_client_cert.pem
 !**/src/test/**/*.pem
 *.jks
 *.keystore
+
+# 本地连接参数（含内网 IP / 屏幕名）
+.env
+.env.local

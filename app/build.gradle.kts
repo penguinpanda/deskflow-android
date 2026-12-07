@@ -59,6 +59,27 @@ android {
   buildToolsVersion = "36.0.0"
   compileSdk = 36
 
+  // -------------------------------------------------------------------------
+  // 本地私有配置从仓库根目录的 .env 读取（.env 不入库，见 .gitignore）
+  // 参考 .env.example，键名大写，格式 KEY=VALUE
+  // -------------------------------------------------------------------------
+  val envFile = rootProject.file(".env")
+  val envValues = mutableMapOf<String, String>()
+  if (envFile.exists()) {
+    envFile.readLines().forEach { rawLine ->
+      val line = rawLine.trim()
+      if (line.isNotEmpty() && !line.startsWith("#")) {
+        val separator = line.indexOf('=')
+        if (separator > 0) {
+          val key = line.substring(0, separator).trim()
+          val value = line.substring(separator + 1).trim().removeSurrounding("\"")
+          envValues[key] = value
+        }
+      }
+    }
+  }
+  fun envOr(key: String, fallback: String): String = envValues[key] ?: fallback
+
   defaultConfig {
     applicationId = "org.tfv.deskflow"
     // HUAWEI DBY-W09 runs Android 12 / API 31.
@@ -68,6 +89,28 @@ android {
     versionName = projectVersionName
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     vectorDrawables.useSupportLibrary = true
+
+    // 默认连接参数，全部来自 .env（缺省时使用中性回退值）
+    buildConfigField(
+      "String",
+      "DESKFLOW_SCREEN_NAME",
+      "\"${envOr("DESKFLOW_SCREEN_NAME", "Deskflow-Android")}\"",
+    )
+    buildConfigField(
+      "String",
+      "DESKFLOW_SERVER_ADDRESS",
+      "\"${envOr("DESKFLOW_SERVER_ADDRESS", "")}\"",
+    )
+    buildConfigField(
+      "int",
+      "DESKFLOW_SERVER_PORT",
+      envOr("DESKFLOW_SERVER_PORT", "24800"),
+    )
+    buildConfigField(
+      "boolean",
+      "DESKFLOW_USE_TLS",
+      envOr("DESKFLOW_USE_TLS", "true"),
+    )
   }
   buildFeatures {
     buildConfig = true

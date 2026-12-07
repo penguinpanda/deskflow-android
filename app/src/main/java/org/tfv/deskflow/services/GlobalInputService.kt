@@ -516,8 +516,8 @@ class GlobalInputService : AccessibilityService() {
   private fun forwardKeyboardToHid(event: KeyboardEvent) {
     val keysym = event.id.toInt()
     val usage = UhidKeyMap.usageFor(keysym)
-    if (keyEventCount <= 40) {
-      log.info {
+    if (keyEventCount <= 60) {
+      log.warn {
         "hid key #$keyEventCount keysym=0x${keysym.toString(16)} usage=$usage " +
           "type=${event.type} mask=${event.mask}"
       }

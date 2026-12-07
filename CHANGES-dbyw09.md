@@ -122,3 +122,65 @@ pwsh -File tools/gen-client-cert.ps1        # 首次构建前必须执行
 $env:JAVA_HOME='C:\Program Files\Microsoft\jdk-17.0.7.7-hotspot'
 .\gradlew.bat --no-daemon --no-build-cache assembleDebug
 ```
+
+## 十一、稳定性与手感打磨（2026-12 补充）
+
+### 1. Windows 上 adb 看不到平板
+
+换 USB 口后 `adb devices` 变空，而设备管理器一切正常。原因是 Windows 把平板的
+vendor 接口绑到了通用 `winusb.inf`（设备上报 `MS_COMP_WINUSB`），该驱动**不注册
+Android ADB 接口 GUID** `{F72FE0D4-CBCB-407D-8814-9ED673D0DD6B}`，而 adb 只按这个 GUID 枚举。
+
+修复：给设备实例的 `Device Parameters` 追加该 GUID 并重启设备。
+
+```powershell
+pwsh -File tools/windows/fix-adb-interface-guid.ps1   # 需管理员
+```
+
+注意：GUID 是**按设备实例**保存的，换口会产生新实例，需要重新执行。
+
+### 2. 自愈计划任务
+
+换口、拔插、平板重启后，上面的 GUID 和 UHID 桥接都可能失效。装一个计划任务每 2 分钟自检：
+
+```powershell
+pwsh -File tools/windows/install-watchdog.ps1   # 需管理员，执行一次
+```
+
+它会：补 GUID → 重启 adb server → 重新拉起 UHID 桥接。日志
+`C:\ProgramData\DeskflowInput\watchdog.log`。
+
+### 3. 指针速度
+
+Android 对鼠标做**按事件/按帧的速度加速**，一次把整段位移塞进一条 HID 报告会让光标"飞"。
+
+- 先按 12 单位拆分成多条报告（`sendMouseMoveSmooth`）：解决 ±127 截断，但按帧合并后加速仍在
+- 再改成**阻尼**（`DAMPING = 0.55`）：每个事件只走剩余距离的 55%，逐步收敛到目标位置
+
+阻尼既压低了每帧位移（加速几乎不触发），又能收敛到屏幕边缘，不会出现"到不了边"。
+
+可调：`DAMPING` 调小更慢（0.40），调大更跟手（0.70）。
+
+### 4. 特殊键全部失效（回车 / 退格 / Esc / 方向键）
+
+日志显示 Deskflow 客户端发来的特殊键 keysym 是 **`0xEF08`（退格）/ `0xEF0D`（回车）/ `0xEF1B`（Esc）**，
+而不是标准 X11 的 `0xFFxx`。映射表只认 `0xFFxx`，于是全部 `usage = null` 被丢弃；
+字母走 ASCII 分支不受影响，所以表现为"字母能打、回车退格不行"。
+
+修复：`UhidKeyMap.usageFor` 入口把 `0xEF00..0xEFFF` 归一化为 `0xFFxx`，
+顺带修好 Tab、方向键、Home/End、PageUp/PageDown、Delete、F1–F12。
+
+### 5. 桥接支持多客户端
+
+原来 `accept()` 后串行处理，应用长期占着连接，诊断客户端会卡死。
+改为每个连接一个线程，方便边用边调试。
+
+### 6. 不再抢输入法
+
+`checkIMESetup()` 以前会在键盘弹出时把输入法切成内置虚拟键盘，HID 模式下这会破坏中文输入。
+现在完全不自动切换，保持用户自己选的输入法。
+
+### 7. 无障碍回退不再丢指针
+
+桥接断开退回无障碍注入时，之前因为 `mousePointerVisible = false`（HID 模式下隐藏过）
+导致所有移动被丢弃。现在检测到桥接消失会先重建指针。

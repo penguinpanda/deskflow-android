@@ -298,9 +298,10 @@ class GlobalInputService : AccessibilityService() {
 
   @SuppressLint("NewApi")
   private fun checkIMESetup() {
-    // With the virtual HID keyboard the tablet keeps its own IME (pinyin, etc.),
-    // so do not force the Deskflow keyboard into the foreground.
-    if (uhidBridge.isConnected) return
+    // Do not hijack the input method any more: with the virtual HID keyboard the tablet must keep
+    // its own IME (pinyin etc.), and even in accessibility fallback the user can toggle manually
+    // with Ctrl+Space. Switching automatically kept stealing Chinese input.
+    return
     val kbOpen = isKeyboardOpened
     val kbWasOpen = keyboardWasOpen.load()
     if (!kbOpen) {
@@ -513,8 +514,19 @@ class GlobalInputService : AccessibilityService() {
 
   /** Feed the event into the virtual USB keyboard. */
   private fun forwardKeyboardToHid(event: KeyboardEvent) {
+    val keysym = event.id.toInt()
+    val usage = UhidKeyMap.usageFor(keysym)
+    if (keyEventCount <= 40) {
+      log.info {
+        "hid key #$keyEventCount keysym=0x${keysym.toString(16)} usage=$usage " +
+          "type=${event.type} mask=${event.mask}"
+      }
+    }
     uhidBridge.modifiers(UhidKeyMap.modifiersOf(event))
-    val usage = UhidKeyMap.usageFor(event.id.toInt()) ?: return
+    if (usage == null) {
+      if (keyEventCount <= 40) log.warn { "no HID usage for keysym 0x${keysym.toString(16)}" }
+      return
+    }
     when (event.type) {
       KeyboardEvent.Type.Down -> uhidBridge.key(usage, true)
       KeyboardEvent.Type.Up -> uhidBridge.key(usage, false)
@@ -796,6 +808,14 @@ class GlobalInputService : AccessibilityService() {
     if (uhidBridge.isConnected) {
       forwardMouseToHid(event)
       return
+    }
+
+    // The bridge may have gone away after we hid the overlay for HID mode. Without this the
+    // accessibility fallback would silently drop every move, because moveMousePointer() bails out
+    // while mousePointerVisible is false.
+    if (!mousePointerVisible) {
+      log.warn { "UHID bridge is gone, restoring the overlay pointer" }
+      setupMousePointer()
     }
     when (event.type) {
       MouseEvent.Type.Move,

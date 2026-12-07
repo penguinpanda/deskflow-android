@@ -18,7 +18,11 @@ object UhidKeyMap {
     )
 
   /** keysym -> HID usage，null 表示这是修饰键或未知键。 */
-  fun usageFor(keysym: Int): Int? {
+  fun usageFor(rawKeysym: Int): Int? {
+    // Deskflow 客户端把特殊键发成 0xEFxx（不是 X11 的 0xFFxx），先归一化再查表，
+    // 否则回车、退格、Esc、方向键这类键会被直接丢掉。
+    val keysym = if (rawKeysym in 0xEF00..0xEFFF) rawKeysym + 0x1000 else rawKeysym
+
     // 可打印 ASCII
     if (keysym in 0x61..0x7A) return 0x04 + (keysym - 0x61) // a-z
     if (keysym in 0x41..0x5A) return 0x04 + (keysym - 0x41) // A-Z

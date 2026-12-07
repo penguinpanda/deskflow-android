@@ -189,6 +189,7 @@ class GlobalInputService : AccessibilityService() {
   @Volatile private var mousePointerVisible = false
   private var mouseEventCount = 0
   private var keyEventCount = 0
+  private var wheelAccumulator = 0
   private var lastGestureAt = 0L
   private var lastGestureLabel = ""
   private val logWarnedNoOverlay = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -720,9 +721,14 @@ class GlobalInputService : AccessibilityService() {
       }
 
       MouseEvent.Type.Wheel -> {
-        if (abs(event.y) < 240) return
-        log.debug { "Wheel [${event.x}, ${event.y}]" }
-        swipe(up = event.y > 0)
+        // Deskflow reports one wheel notch as 120 units (WHEEL_DELTA). The old code dropped
+        // anything below 240, which silently discarded every single-notch scroll.
+        wheelAccumulator += event.y
+        val notches = wheelAccumulator / WHEEL_DELTA
+        if (notches == 0) return
+        wheelAccumulator -= notches * WHEEL_DELTA
+        log.info { "wheel y=${event.y} notches=$notches rest=$wheelAccumulator" }
+        scrollBy(notches)
       }
     }
   }
@@ -884,27 +890,33 @@ class GlobalInputService : AccessibilityService() {
    * bottom.
    * > Example: Used for scrolling in lists or returning to the home screen.
    */
-  private fun swipe(up: Boolean = false) {
-    if (globalInputPending) return
+  private fun scrollBy(notches: Int) {
+    if (notches == 0) return
+    if (globalInputPending) {
+      // A scroll gesture is still running; keep the accumulated notches for the next event.
+      wheelAccumulator += notches * WHEEL_DELTA
+      return
+    }
 
-    globalInputPending = true
+    val screen = getScreenSize()
+    val width = screen.px.width.toFloat()
+    val height = screen.px.height.toFloat()
 
-    val screenSize = getScreenSize()
-
-    val (width, height) =
-      Pair(screenSize.px.width.toFloat(), screenSize.px.height.toFloat())
-
-    // Scroll where the pointer is, not in the middle of the screen.
     val pointerX = mousePointerLayout.x.toFloat().coerceIn(1f, width - 1f)
-    val distance = height * 0.35f
-    var startY = mousePointerLayout.y.toFloat().coerceIn(1f, height - 1f)
-    var endY = if (up) startY - distance else startY + distance
+    // About one notch worth of content per wheel step.
+    val perNotch = height * 0.16f
+    val distance = (perNotch * abs(notches)).coerceAtMost(height * 0.6f)
 
-    if (up && endY < 1f) {
-      startY = height * 0.8f
+    // Wheel up (positive notch) means "show earlier content", which is a downward finger drag.
+    val fingerUp = notches < 0
+    var startY = mousePointerLayout.y.toFloat().coerceIn(1f, height - 1f)
+    var endY = if (fingerUp) startY - distance else startY + distance
+
+    if (fingerUp && endY < 1f) {
+      startY = height * 0.75f
       endY = startY - distance
-    } else if (!up && endY > height - 1f) {
-      startY = height * 0.2f
+    } else if (!fingerUp && endY > height - 1f) {
+      startY = height * 0.25f
       endY = startY + distance
     }
 
@@ -914,15 +926,23 @@ class GlobalInputService : AccessibilityService() {
         lineTo(pointerX, endY)
       }
 
-    val stroke = StrokeDescription(path, 0, 500)
+    val duration = (90L * abs(notches)).coerceIn(90L, 320L)
+    lastGestureAt = android.os.SystemClock.uptimeMillis()
+    lastGestureLabel =
+      "scroll(notches=$notches,fingerUp=$fingerUp,${duration}ms,[$startY->$endY])"
 
-    val gesture = GestureDescription.Builder().addStroke(stroke).build()
+    val gesture =
+      GestureDescription.Builder()
+        .addStroke(StrokeDescription(path, 0, duration))
+        .build()
 
-    log.debug {
-      "Swipe up=$up,startY=$startY,endY=$endY,screenSize=$screenSize,path=$path"
+    globalInputPending = true
+    val accepted = dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
+    log.info { "gesture dispatch $lastGestureLabel accepted=$accepted" }
+    if (!accepted) {
+      globalInputPending = false
+      log.warn { "dispatchGesture rejected the scroll gesture" }
     }
-
-    dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
   }
 
   /**
@@ -979,6 +999,9 @@ class GlobalInputService : AccessibilityService() {
   companion object {
     private const val CHANNEL_ID = "deskflow_service_channel"
     private const val NOTIF_IME_NOT_SETUP_ID = 1
+
+    /** 一个鼠标滚轮刻度，Synergy/Deskflow 协议固定用 120。 */
+    private const val WHEEL_DELTA = 120
 
     private val TAG = GlobalInputService::class.java.simpleName
     private val log =

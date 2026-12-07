@@ -119,7 +119,11 @@ class FullDuplexSocket(
 
       log.trace { "Joining socket" }
       try {
-        thread?.join()
+        // NOTE(DBY-W09 build): the read loop calls stop() on EOF. Joining itself would block
+        // this thread forever, leaving the client stuck in a fake "connected" state.
+        if (thread != Thread.currentThread()) {
+          thread?.join()
+        }
       } catch (err: Exception) {}
       this.thread = null
 
@@ -171,8 +175,19 @@ class FullDuplexSocket(
 
       // Enqueue the next message
       outbound.put(ByteBuffer.wrap(data))
-      // Wake up selector in case it’s blocked
-      selector?.wakeup()
+      // Only ask the selector for write-readiness while data is pending
+      val sel = selector
+      if (sel != null) {
+        channel?.let { ch ->
+          try {
+            val k = ch.keyFor(sel)
+            if (k != null && k.isValid) {
+              k.interestOps(k.interestOps() or SelectionKey.OP_WRITE)
+            }
+          } catch (_: Exception) {}
+        }
+        sel.wakeup()
+      }
     }
 
     log.trace { "Send message queued ${data.size}" }
@@ -233,7 +248,7 @@ class FullDuplexSocket(
             // Initialize SSL context and engine for client mode
             sslContext = SSLContext.getInstance("TLS")
             val sslContext = sslContext!!
-            sslContext.init(null, arrayOf(trustManager), null)
+            sslContext.init(TlsIdentity.keyManagers(), arrayOf(trustManager), null)
             sslEngine = sslContext.createSSLEngine(host, port)
             val sslEngine = sslEngine!!
             sslEngine.useClientMode = true
@@ -280,8 +295,10 @@ class FullDuplexSocket(
                   doHandshake(sc, sel)
                 }
 
-                // Now interested in both read and write
-                sc.register(sel, SelectionKey.OP_READ or SelectionKey.OP_WRITE)
+                // NOTE(DBY-W09 build): only poll for writes while there is queued data.
+                // A permanent OP_WRITE makes select() return immediately forever, which pins a
+                // CPU core at 100% and heats the tablet.
+                sc.register(sel, SelectionKey.OP_READ)
                 emit(SocketEvent.ConnectEvent(this))
               }
             }
@@ -364,6 +381,10 @@ class FullDuplexSocket(
                     outbound.put(msg)
                   }
                 }
+              }
+
+              if (outbound.isEmpty()) {
+                key.interestOps(key.interestOps() and SelectionKey.OP_WRITE.inv())
               }
             }
           }

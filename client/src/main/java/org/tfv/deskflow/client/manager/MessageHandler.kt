@@ -64,8 +64,45 @@ class MessageHandler(
   private val messageExecutor = Executors.newSingleThreadExecutor()
   private val scheduledExecutor = Executors.newScheduledThreadPool(1)
 
+  /** Rolling per-type message counters, reported periodically so we can see what actually arrives. */
+  private val messageCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+  @Volatile private var lastStatsAt = System.currentTimeMillis()
+  private var sentMessages = 0
+  private var receivedMessages = 0
+
+  private fun countMessage(type: MessageType) {
+    receivedMessages += 1
+    messageCounts.merge(type.value, 1) { a, b -> a + b }
+    val now = System.currentTimeMillis()
+    if (now - lastStatsAt >= 5000L) {
+      lastStatsAt = now
+      val snapshot = messageCounts.entries.joinToString(" ") { "${it.key}=${it.value}" }
+      messageCounts.clear()
+      log.info {
+        "proto stats: received=$receivedMessages sent=$sentMessages screenActive=$isScreenActive " +
+          "[$snapshot]"
+      }
+    }
+  }
+
   init {
     ClientEventBus.on(this::onClientEvent)
+    scheduledExecutor.scheduleWithFixedDelay(
+      {
+        try {
+          log.info {
+            "proto heartbeat: received=$receivedMessages sent=$sentMessages " +
+              "connected=$isConnected screenActive=$isScreenActive " +
+              "target=${target.address}:${target.port} screen=${screenName} " +
+              "size=${screenSize.first}x${screenSize.second} " +
+              "msSinceKeepAlive=${if (keepAliveServerTimestamp > 0L) System.currentTimeMillis() - keepAliveServerTimestamp else -1L}"
+          }
+        } catch (_: Throwable) {}
+      },
+      5,
+      15,
+      TimeUnit.SECONDS,
+    )
   }
 
   /** Event handler, listens specifically for MessagesEvent */
@@ -103,6 +140,8 @@ class MessageHandler(
     }
 
     val buf = message.toBytes()
+    sentMessages += 1
+    log.trace { "Sending ${message.type.value} (${buf.size} bytes)" }
     socket.send(buf)
   }
 
@@ -118,6 +157,7 @@ class MessageHandler(
   }
 
   private fun handle(message: Message) {
+    countMessage(message.type)
     log.trace { "Received message: $message" }
     when (message) {
       is HelloMessage -> {
@@ -328,15 +368,12 @@ class MessageHandler(
         keepAliveServerTimestamp > 0L &&
           milliSinceLastKeepAlive > KEEP_ALIVE_TIMEOUT
       ) {
-        log.warn {
-          "Server did not respond to keep alive in time (${milliSinceLastKeepAlive}ms), closing connection"
+        // NOTE(DBY-W09 build): Deskflow servers do not send CALV on idle connections,
+        // so a timeout here is not proof that the peer is gone. Keep the session and let the
+        // socket read loop detect a real disconnect instead of tearing down a healthy link.
+        log.debug {
+          "No keep alive from server for ${milliSinceLastKeepAlive}ms (keeping connection alive)"
         }
-        catch({ socket.close() }) { err: Throwable ->
-          log.error(err) {
-            "Unable to cleanly close socket after keep alive timeout"
-          }
-        }
-        return@Callable null
       }
 
       scheduleKeepAliveCheck()
@@ -357,7 +394,7 @@ class MessageHandler(
       keepAliveFuture =
         scheduledExecutor.schedule(
           keepAliveRunnable,
-          200,
+          10000,
           TimeUnit.MILLISECONDS,
         )
     }
@@ -368,7 +405,10 @@ class MessageHandler(
   }
 
   companion object {
-    private const val KEEP_ALIVE_TIMEOUT: Long = 7000L
+    // NOTE(DBY-W09 build): Deskflow 1.27 only sends CALV periodically when its
+  // "heartbeat" option is enabled. With the stock 7s timeout a working connection was torn
+  // down every few seconds, so allow generous slack before declaring the server dead.
+  private const val KEEP_ALIVE_TIMEOUT: Long = 45000L
     private val log =
       KLoggingManager.forwardingLogger(MessageHandler::class.java.simpleName)
   }

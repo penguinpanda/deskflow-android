@@ -57,6 +57,9 @@ import kotlin.reflect.KClass
 enum class MessageTemplate(template: String, clazz: KClass<out Message>?) {
 //    Hello("Synergy%2i%2i", HelloMessage::class),
     Hello("Barrier%2i%2i", HelloMessage::class),
+    // Deskflow 1.27 sends the legacy Synergy hello with this prefix before
+    // the client replies with a named HelloBack message.
+    HelloSynergy("Synergy%2i%2i", HelloMessage::class),
     HelloBack("Synergy%2i%2i%s", HelloBackMessage::class),
     CNoop("CNOP", NoOpMessage::class),
     CClose("CBYE", CloseMessage::class),

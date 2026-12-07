@@ -411,6 +411,31 @@ class VirtualKeyboardService : InputMethodService() {
     val editHistory = getEditHistory()
 
     when {
+      specialKey == org.tfv.deskflow.client.util.Keyboard.SpecialKey.Return -> {
+        // Commit a real ENTER key event so search boxes / chat inputs trigger their action,
+        // and fall back to a newline for plain multi-line fields.
+        val sent =
+          try {
+            ic.sendKeyEvent(
+              android.view.KeyEvent(
+                android.view.KeyEvent.ACTION_DOWN,
+                android.view.KeyEvent.KEYCODE_ENTER,
+              )
+            ) &&
+              ic.sendKeyEvent(
+                android.view.KeyEvent(
+                  android.view.KeyEvent.ACTION_UP,
+                  android.view.KeyEvent.KEYCODE_ENTER,
+                )
+              )
+          } catch (err: Exception) {
+            log.warn(err) { "sendKeyEvent(ENTER) failed" }
+            false
+          }
+        log.info { "Return handled, keyEventSent=$sent" }
+        if (!sent) applyCommand("\n", ic, et)
+      }
+
       specialKey != null -> {
         val action =
           keyboardActions.entries.find { it.value.specialKey == specialKey }
@@ -443,7 +468,8 @@ class VirtualKeyboardService : InputMethodService() {
 
         //        TODO: Parse modifier keys from event (`mask` field) and create
         // a `ModifierKeys` instance
-        val shortcut = ShortcutKey(event.id.toInt(), modKeys)
+        val shortcut =
+          ShortcutKey(Keyboard.normalizeSpecialKeyCode(event.id.toInt()), modKeys)
         val actionEntry =
           keyboardActions.entries.find {
             it.value.defaultShortcutKeys.contains(shortcut)
@@ -465,6 +491,11 @@ class VirtualKeyboardService : InputMethodService() {
           }
 
           else -> {
+            // Ctrl/Alt/Meta combinations are shortcuts, they must not insert their letter.
+            if (mods.isControl || mods.isAlt || mods.isMeta) {
+              log.debug { "Ignoring text for shortcut combination: $event" }
+              return
+            }
             log.debug { "Applying command: $keyStr" }
             applyCommand(keyStr, ic, et)
           }

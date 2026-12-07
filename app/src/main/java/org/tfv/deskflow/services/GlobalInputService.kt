@@ -468,8 +468,37 @@ class GlobalInputService : AccessibilityService() {
    * events and pass them to the keyboard manager.
    * > Example: Used for handling key presses in the global input service.
    */
+  /**
+   * Ctrl+Space (or Alt+Space) switches between the Deskflow virtual keyboard and the previous
+   * IME, so Chinese/English input on the tablet itself stays reachable.
+   */
+  private fun isImeToggleShortcut(event: KeyboardEvent): Boolean {
+    if (event.type != KeyboardEvent.Type.Down) return false
+    val id = event.id.toInt()
+    val isSpace = id == 0x20 || id == 0xFF20
+    if (!isSpace) return false
+    val mods = event.getModifiers()
+    return mods.isControl || mods.isAlt
+  }
+
+  private fun toggleInputMethod() {
+    val ids = imeManager.enabledInputMethodList.map { it.id }
+    if (ids.size < 2) {
+      log.warn { "IME toggle requested but only ${ids.size} IME(s) enabled" }
+      return
+    }
+    val current = currentImeInfo?.id
+    val next = ids.firstOrNull { it != current } ?: return
+    val ok = softKeyboardController.switchToInputMethod(next)
+    log.info { "IME toggle: current=$current next=$next ok=$ok" }
+  }
+
   private fun onKeyboardEvent(event: KeyboardEvent) {
     keyEventCount += 1
+    if (isImeToggleShortcut(event)) {
+      toggleInputMethod()
+      return
+    }
     if (keyEventCount <= 5 || keyEventCount % 25 == 0) {
       log.info {
         "key #$keyEventCount ${event.type} id=${event.id} mask=${event.mask} " +

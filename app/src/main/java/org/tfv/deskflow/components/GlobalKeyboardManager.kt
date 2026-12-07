@@ -126,7 +126,11 @@ open class GlobalKeyboardManager(
     }
 
     val state = editableState.value
-    val shortcut = ShortcutKey(event.id.toInt(), state.modifierKeys)
+    val shortcut =
+      ShortcutKey(
+        Keyboard.normalizeSpecialKeyCode(event.id.toInt()),
+        state.modifierKeys,
+      )
     val action =
       state.keyboardActions.values.find { it.shortcutKeys.contains(shortcut) }
     if (action == null) {

@@ -63,8 +63,19 @@ object Keyboard {
     return SpecialKey.entries.firstOrNull { it.name.lowercase() == keyCodeLabel.lowercase() }
   }
 
+  /**
+   * Deskflow sends X11 keysyms (Return = 0xFF0D, Escape = 0xFF1B, Left = 0xFF51, ...), but this
+   * table is written with an 0xEFxx prefix. Normalise the former onto the latter so both lookups
+   * and shortcut matching line up. Printable keys (below 0xFF00) are returned unchanged.
+   */
+  fun normalizeSpecialKeyCode(keyCode: Int): Int =
+    if ((keyCode and 0xFF00) == 0xFF00) 0xEF00 or (keyCode and 0xFF) else keyCode
+
   fun findSpecialKey(keyCode: Int): SpecialKey? {
-    return SpecialKey.entries.firstOrNull { it.code == keyCode }
+    val normalized = normalizeSpecialKeyCode(keyCode)
+    return SpecialKey.entries.firstOrNull {
+      it.code == keyCode || it.code == normalized
+    }
   }
 
   enum class ModifierKey(val code: Int, val mask: ModifierKeyMask) {

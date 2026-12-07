@@ -546,6 +546,28 @@ class GlobalInputService : AccessibilityService() {
     }
   }
 
+  /**
+   * Keep the finger down on one spot for [heldMs]. Android turns a stationary touch that lasts
+   * longer than the long-press timeout into a long press by itself, so there is no need to fake
+   * the menu - we only have to keep the touch alive for as long as the button was held.
+   */
+  private fun dispatchHold(x: Float, y: Float, heldMs: Long) {
+    val duration = heldMs.coerceIn(LONG_PRESS_MS, 2500L)
+    val path = Path().apply { moveTo(x, y) }
+    val gesture =
+      GestureDescription.Builder()
+        .addStroke(StrokeDescription(path, 0, duration))
+        .build()
+
+    lastGestureAt = android.os.SystemClock.uptimeMillis()
+    lastGestureLabel = "hold[$x,$y,${duration}ms]"
+    val accepted = dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
+    log.info { "gesture dispatch $lastGestureLabel accepted=$accepted" }
+    if (!accepted) {
+      log.warn { "dispatchGesture rejected the hold gesture" }
+    }
+  }
+
   private fun clampPoint(x: Float, y: Float): PointF {
     val screenSize = getScreenSize()
     val maxX = screenSize.px.width.toFloat() - 1f
@@ -589,9 +611,18 @@ class GlobalInputService : AccessibilityService() {
     val heldBeforeMove =
       dragFirstMoveAt > 0L && dragFirstMoveAt - dragDownAt > 250L
 
+    val heldMs = android.os.SystemClock.uptimeMillis() - dragDownAt
+
     if (moved < 12.0 || dragPoints.size < 2) {
-      log.info { "Drag ended as tap (moved=$moved)" }
-      clickGesture()
+      // A press that did not move is either a tap or a long press - decide by how long the
+      // button was held, which is what Android itself uses.
+      if (heldMs >= LONG_PRESS_MS) {
+        log.info { "Drag ended as long press (held=${heldMs}ms at [$dragStartX,$dragStartY])" }
+        dispatchHold(dragStartX, dragStartY, heldMs)
+      } else {
+        log.info { "Drag ended as tap (moved=$moved, held=${heldMs}ms)" }
+        clickGesture()
+      }
       dragPoints.clear()
       return
     }
@@ -890,8 +921,57 @@ class GlobalInputService : AccessibilityService() {
    * bottom.
    * > Example: Used for scrolling in lists or returning to the home screen.
    */
+  /**
+   * Walk up from the node under the pointer until a scrollable container is found and ask it to
+   * scroll. Returns true when the action was accepted.
+   */
+  private fun scrollNodeAtPointer(notches: Int): Boolean {
+    val root = rootInActiveWindow ?: return false
+    var node: AccessibilityNodeInfo? =
+      try {
+        findSmallestNodeAtPoint(root, mousePointerLayout.x, mousePointerLayout.y)
+      } catch (err: Exception) {
+        log.warn(err) { "findSmallestNodeAtPoint failed" }
+        null
+      } ?: return false
+
+    val forward = notches < 0
+    val action =
+      if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+      else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+    val steps = abs(notches).coerceIn(1, 8)
+
+    try {
+      while (node != null) {
+        val current = node
+        if (current.isScrollable) {
+          var accepted = false
+          repeat(steps) {
+            if (current.performAction(action)) accepted = true
+          }
+          log.info {
+            "wheel node scroll forward=$forward steps=$steps accepted=$accepted " +
+              "node=${current.className}"
+          }
+          return accepted
+        }
+        node = current.parent
+      }
+    } catch (err: Exception) {
+      log.warn(err) { "scrollNodeAtPointer failed" }
+    }
+    log.info { "wheel fallback to gesture (no scrollable node) notches=$notches" }
+    return false
+  }
+
   private fun scrollBy(notches: Int) {
     if (notches == 0) return
+
+    // Preferred path: ask the scrollable node under the pointer to scroll. This does not depend on
+    // synthetic gesture synthesis at all, so it is reliable on this HarmonyOS build and it cannot
+    // be confused with a navigation gesture.
+    if (scrollNodeAtPointer(notches)) return
+
     if (globalInputPending) {
       // A scroll gesture is still running; keep the accumulated notches for the next event.
       wheelAccumulator += notches * WHEEL_DELTA
@@ -920,6 +1000,17 @@ class GlobalInputService : AccessibilityService() {
       endY = startY + distance
     }
 
+    // Keep the stroke away from the system gesture zones: a downward swipe that starts near the
+    // top edge opens the notification shade instead of scrolling, and an upward swipe that starts
+    // near the bottom edge triggers the navigation gesture.
+    if (!fingerUp && startY < height * 0.15f) {
+      startY = height * 0.45f
+      endY = startY + distance
+    } else if (fingerUp && startY > height * 0.9f) {
+      startY = height * 0.55f
+      endY = startY - distance
+    }
+
     val path =
       Path().apply {
         moveTo(pointerX, startY)
@@ -942,6 +1033,13 @@ class GlobalInputService : AccessibilityService() {
     if (!accepted) {
       globalInputPending = false
       log.warn { "dispatchGesture rejected the scroll gesture" }
+    } else {
+      // Safety net: some builds never deliver the gesture callback, which used to leave
+      // globalInputPending stuck at true and killed every later scroll.
+      globalInputHandler.postDelayed(
+        { globalInputPending = false },
+        duration + 150L,
+      )
     }
   }
 
@@ -1002,6 +1100,9 @@ class GlobalInputService : AccessibilityService() {
 
     /** 一个鼠标滚轮刻度，Synergy/Deskflow 协议固定用 120。 */
     private const val WHEEL_DELTA = 120
+
+    /** Android 的长按判定阈值，与 ViewConfiguration.getLongPressTimeout() 默认值一致。 */
+    private const val LONG_PRESS_MS = 500L
 
     private val TAG = GlobalInputService::class.java.simpleName
     private val log =

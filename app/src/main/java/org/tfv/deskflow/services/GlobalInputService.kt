@@ -39,8 +39,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -150,11 +152,21 @@ class GlobalInputService : AccessibilityService() {
       override fun onCompleted(gestureDescription: GestureDescription) {
         super.onCompleted(gestureDescription)
         globalInputPending = false
+        log.info {
+          "gesture completed strokes=${gestureDescription.strokeCount} " +
+            "after=${android.os.SystemClock.uptimeMillis() - lastGestureAt}ms " +
+            "label=$lastGestureLabel"
+        }
       }
 
       override fun onCancelled(gestureDescription: GestureDescription) {
         super.onCancelled(gestureDescription)
         globalInputPending = false
+        log.warn {
+          "gesture CANCELLED strokes=${gestureDescription.strokeCount} " +
+            "after=${android.os.SystemClock.uptimeMillis() - lastGestureAt}ms " +
+            "label=$lastGestureLabel"
+        }
       }
     }
 
@@ -175,6 +187,24 @@ class GlobalInputService : AccessibilityService() {
    * control the visibility of the mouse pointer view.
    */
   @Volatile private var mousePointerVisible = false
+  private var mouseEventCount = 0
+  private var keyEventCount = 0
+  private var lastGestureAt = 0L
+  private var lastGestureLabel = ""
+  private val logWarnedNoOverlay = java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /**
+   * Drag state. Android has no mouse-drag concept, and this device does not honour
+   * StrokeDescription.continueStroke(), so a held button is recorded while it moves and replayed
+   * as one ordinary stroke when it is released. A single-stroke gesture is the same mechanism that
+   * makes clicks work here, so it is the reliable option.
+   */
+  private var dragActive = false
+  private var dragDownAt = 0L
+  private var dragFirstMoveAt = 0L
+  private var dragStartX = 0f
+  private var dragStartY = 0f
+  private val dragPoints = mutableListOf<PointF>()
 
   private val keyboardWasOpen = AtomicBoolean(false)
 
@@ -235,8 +265,26 @@ class GlobalInputService : AccessibilityService() {
       .notify(NOTIF_IME_NOT_SETUP_ID, notification)
   }
 
+  /**
+   * InputMethodManager.getCurrentInputMethodInfo() only exists on Android 13+.
+   * On Android 12 it throws NoSuchMethodError (an Error, not an Exception), which used to kill
+   * the whole accessibility service and make the pointer disappear.
+   */
+  private val currentImeInfo: InputMethodInfo?
+    get() =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        imeManager.currentInputMethodInfo
+      } else {
+        val currentId =
+          android.provider.Settings.Secure.getString(
+            contentResolver,
+            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
+          )
+        imeManager.inputMethodList.firstOrNull { it.id == currentId }
+      }
+
   private fun isDeskflowKeyboardActive(
-    imeInfo: InputMethodInfo? = imeManager.currentInputMethodInfo
+    imeInfo: InputMethodInfo? = currentImeInfo
   ): Boolean {
     return imeInfo?.let { current -> deskflowImeInfo?.id == current.id }
       ?: false
@@ -257,7 +305,7 @@ class GlobalInputService : AccessibilityService() {
 
     keyboardWasOpen.store(true)
 
-    val imeInfo = imeManager.currentInputMethodInfo
+    val imeInfo = currentImeInfo
     if (imeInfo != null) {
       log.debug { "Current IME: ${imeInfo.packageName}" }
       when {
@@ -420,7 +468,13 @@ class GlobalInputService : AccessibilityService() {
    * > Example: Used for handling key presses in the global input service.
    */
   private fun onKeyboardEvent(event: KeyboardEvent) {
-    log.debug { "onKeyboardEvent: $event" }
+    keyEventCount += 1
+    if (keyEventCount <= 5 || keyEventCount % 25 == 0) {
+      log.info {
+        "key #$keyEventCount ${event.type} id=${event.id} mask=${event.mask} " +
+          "ime=${currentImeInfo?.id} deskflowImeActive=${isDeskflowKeyboardActive()}"
+      }
+    }
     keyboardManager.process(event)
   }
 
@@ -431,7 +485,15 @@ class GlobalInputService : AccessibilityService() {
   override fun onDestroy() {
     serviceScope.cancel()
     serviceClient.unbind()
-    windowManager.removeView(mousePointerView)
+    try {
+      if (mousePointerVisible) {
+        windowManager.removeView(mousePointerView)
+        mousePointerVisible = false
+      }
+    } catch (err: Exception) {
+      log.warn(err) { "Unable to remove mouse pointer view" }
+    }
+    log.info { "service destroyed (mouse events received=$mouseEventCount)" }
     super.onDestroy()
   }
 
@@ -467,14 +529,103 @@ class GlobalInputService : AccessibilityService() {
     y: Float = mousePointerLayout.y.toFloat(),
   ) {
 
-    log.debug { "Click gesture at [$x, $y]" }
-
     val path = Path().apply { moveTo(x, y) }
     val gesture =
       GestureDescription.Builder()
         .addStroke(StrokeDescription(path, 0, 100))
         .build()
-    dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
+    lastGestureAt = android.os.SystemClock.uptimeMillis()
+    lastGestureLabel = "tap[$x,$y]"
+    val accepted = dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
+    log.info {
+      "gesture dispatch $lastGestureLabel accepted=$accepted (globalInputPending=$globalInputPending)"
+    }
+    if (!accepted) {
+      log.warn { "dispatchGesture rejected the tap gesture" }
+    }
+  }
+
+  private fun clampPoint(x: Float, y: Float): PointF {
+    val screenSize = getScreenSize()
+    val maxX = screenSize.px.width.toFloat() - 1f
+    val maxY = screenSize.px.height.toFloat() - 1f
+    return PointF(x.coerceIn(0f, maxX), y.coerceIn(0f, maxY))
+  }
+
+  /** Sample the path while the button is held so it can be replayed on release. */
+  private fun recordDragPoint() {
+    if (!dragActive) return
+
+    val point = clampPoint(mousePointerLayout.x.toFloat(), mousePointerLayout.y.toFloat())
+    val last = dragPoints.lastOrNull()
+    if (last != null &&
+      kotlin.math.hypot(
+        (point.x - last.x).toDouble(),
+        (point.y - last.y).toDouble(),
+      ) < 4.0
+    ) {
+      return
+    }
+
+    if (dragFirstMoveAt == 0L) dragFirstMoveAt = android.os.SystemClock.uptimeMillis()
+    dragPoints.add(point)
+    if (dragPoints.size > 500) dragPoints.removeAt(0)
+  }
+
+  /**
+   * Replay the recorded path as a single touch stroke. A short press without movement is a tap, a
+   * press that was held before moving gets a stationary lead-in so Android treats it as a real
+   * long-press drag (icon reordering, text selection) rather than a plain swipe.
+   */
+  private fun finishDrag() {
+    if (!dragActive) return
+    dragActive = false
+
+    val end = clampPoint(mousePointerLayout.x.toFloat(), mousePointerLayout.y.toFloat())
+    val dx = end.x - dragStartX
+    val dy = end.y - dragStartY
+    val moved = kotlin.math.hypot(dx.toDouble(), dy.toDouble())
+    val heldBeforeMove =
+      dragFirstMoveAt > 0L && dragFirstMoveAt - dragDownAt > 250L
+
+    if (moved < 12.0 || dragPoints.size < 2) {
+      log.info { "Drag ended as tap (moved=$moved)" }
+      clickGesture()
+      dragPoints.clear()
+      return
+    }
+
+    val path = Path()
+    val start = dragPoints.first()
+    path.moveTo(start.x, start.y)
+    if (heldBeforeMove) {
+      // Repeat the start point so the first part of the stroke time is spent holding still.
+      repeat(24) { path.lineTo(start.x, start.y) }
+    }
+    for (index in 1 until dragPoints.size) {
+      path.lineTo(dragPoints[index].x, dragPoints[index].y)
+    }
+    path.lineTo(end.x, end.y)
+
+    val duration = (150L + dragPoints.size * 6L).coerceIn(220L, 1400L)
+    lastGestureAt = android.os.SystemClock.uptimeMillis()
+    lastGestureLabel =
+      "drag(points=${dragPoints.size},hold=$heldBeforeMove,${duration}ms," +
+        "[$dragStartX,$dragStartY]->[${end.x},${end.y}])"
+
+    val gesture =
+      GestureDescription.Builder()
+        .addStroke(StrokeDescription(path, 0, duration))
+        .build()
+    val accepted = dispatchGesture(gesture, gestureResultCallback, globalInputHandler)
+    log.info {
+      "gesture dispatch $lastGestureLabel accepted=$accepted " +
+        "dist=${kotlin.math.round(moved)}px"
+    }
+    if (!accepted) {
+      log.warn { "dispatchGesture rejected the drag stroke" }
+    }
+    dragPoints.clear()
   }
 
   /**
@@ -483,16 +634,33 @@ class GlobalInputService : AccessibilityService() {
    * > Example: Used for mouse movement in the global input service.
    */
   private fun moveMousePointer(x: Int, y: Int) {
-    if (!mousePointerVisible) return
+    if (!mousePointerVisible) {
+      if (logWarnedNoOverlay.compareAndSet(false, true)) {
+        log.warn { "Pointer overlay not visible, mouse moves are ignored" }
+      }
+      return
+    }
 
     val screenSize = getScreenSize()
+    // Deskflow can report positions slightly outside the panel; with FLAG_LAYOUT_NO_LIMITS the
+    // overlay would then be drawn off-screen and the cursor would seem to vanish.
+    val clampedX = x.coerceIn(0, screenSize.px.width - 1)
+    val clampedY = y.coerceIn(0, screenSize.px.height - 1)
     log.debug {
-      "Cursor move to [${x}, ${y}] with size(${screenSize.px.width},${screenSize.px.height})"
+      "Cursor move to [$clampedX, $clampedY] with size(${screenSize.px.width},${screenSize.px.height})"
     }
-    mousePointerLayout.x = x
-    mousePointerLayout.y = y
+    mousePointerLayout.x = clampedX
+    mousePointerLayout.y = clampedY
 
-    windowManager.updateViewLayout(mousePointerView, mousePointerLayout)
+    try {
+      if (!mousePointerView.isAttachedToWindow) {
+        windowManager.addView(mousePointerView, mousePointerLayout)
+      } else {
+        windowManager.updateViewLayout(mousePointerView, mousePointerLayout)
+      }
+    } catch (err: Exception) {
+      log.warn(err) { "Unable to update mouse pointer view" }
+    }
   }
 
   /**
@@ -501,9 +669,30 @@ class GlobalInputService : AccessibilityService() {
    * > Example: Used for mouse movement in the global input service.
    */
   private fun onMouseEvent(event: MouseEvent) {
+    mouseEventCount += 1
+    when (event.type) {
+      MouseEvent.Type.Move,
+      MouseEvent.Type.MoveRelative -> {
+        if (mouseEventCount == 1 || mouseEventCount % 50 == 0) {
+          log.info {
+            "mouse #$mouseEventCount ${event.type} raw=[${event.x},${event.y}] " +
+              "pointer=[${mousePointerLayout.x},${mousePointerLayout.y}] " +
+              "overlay=$mousePointerVisible drag=$dragActive points=${dragPoints.size}"
+          }
+        }
+      }
+      else -> {
+        log.info {
+          "mouse #$mouseEventCount ${event.type} raw=[${event.x},${event.y}] " +
+            "pointer=[${mousePointerLayout.x},${mousePointerLayout.y}] " +
+            "overlay=$mousePointerVisible drag=$dragActive points=${dragPoints.size}"
+        }
+      }
+    }
     when (event.type) {
       MouseEvent.Type.Move -> {
         moveMousePointer(event.x, event.y)
+        recordDragPoint()
       }
 
       MouseEvent.Type.MoveRelative -> {
@@ -511,15 +700,23 @@ class GlobalInputService : AccessibilityService() {
           mousePointerLayout.x + event.x,
           mousePointerLayout.y + event.y,
         )
+        recordDragPoint()
       }
 
       MouseEvent.Type.Down -> {
-        log.debug { "Down [$event]" }
+        log.info { "Down at [${mousePointerLayout.x}, ${mousePointerLayout.y}]" }
+        dragActive = true
+        dragDownAt = android.os.SystemClock.uptimeMillis()
+        dragFirstMoveAt = 0L
+        dragStartX = mousePointerLayout.x.toFloat()
+        dragStartY = mousePointerLayout.y.toFloat()
+        dragPoints.clear()
+        dragPoints.add(PointF(dragStartX, dragStartY))
       }
 
       MouseEvent.Type.Up -> {
-        log.debug { "Up [$event]" }
-        clickGesture()
+        log.info { "Up at [${mousePointerLayout.x}, ${mousePointerLayout.y}]" }
+        finishDrag()
       }
 
       MouseEvent.Type.Wheel -> {
@@ -619,7 +816,14 @@ class GlobalInputService : AccessibilityService() {
    */
   override fun onServiceConnected() {
     super.onServiceConnected()
+    try {
+      onServiceConnectedInternal()
+    } catch (err: Throwable) {
+      log.error(err) { "onServiceConnected failed: ${err.message}" }
+    }
+  }
 
+  private fun onServiceConnectedInternal() {
     val imeId = deskflowImeInfo
     Log.i(TAG, "imeId=$imeId,imeEnabled=$isDeskflowImeEnabled")
     clipboard.addPrimaryClipChangedListener(this.onClipboardChanged)
@@ -632,6 +836,14 @@ class GlobalInputService : AccessibilityService() {
     val pkgName = rootInActiveWindow?.packageName
     isHomeScreenActiveFlow.value =
       pkgName == null || knownHomePackages.contains(pkgName)
+
+    val size = getScreenSize()
+    log.info {
+      "service ready: sdk=${android.os.Build.VERSION.SDK_INT} " +
+        "screen=${size.px.width}x${size.px.height} density=${resources.displayMetrics.density} " +
+        "overlay=$mousePointerVisible ime=${deskflowImeInfo?.id} imeEnabled=$isDeskflowImeEnabled " +
+        "currentIme=${currentImeInfo?.id} canDrawOverlays=${canDrawOverlays()}"
+    }
   }
 
   /**
@@ -640,20 +852,25 @@ class GlobalInputService : AccessibilityService() {
    * screen is active.
    */
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    log.debug { "onAccessibilityEvent: ${event?.eventType}" }
-    //
-    when (event?.eventType) {
-      AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-        checkIMESetup()
+    // Never let a framework/API mismatch take the whole service down: losing this process also
+    // loses the mouse pointer overlay and the active connection.
+    try {
+      log.debug { "onAccessibilityEvent: ${event?.eventType}" }
+      when (event?.eventType) {
+        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+          checkIMESetup()
+        }
+        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+          val pkgName = rootInActiveWindow?.packageName
+          isHomeScreenActiveFlow.value =
+            pkgName == null || knownHomePackages.contains(pkgName)
+        }
+        else -> {
+          log.debug { "Ignored event: ${event?.eventType}" }
+        }
       }
-      AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-        val pkgName = rootInActiveWindow?.packageName
-        isHomeScreenActiveFlow.value =
-          pkgName == null || knownHomePackages.contains(pkgName)
-      }
-      else -> {
-        log.debug { "Ignored event: ${event?.eventType}" }
-      }
+    } catch (err: Throwable) {
+      log.error(err) { "onAccessibilityEvent failed: ${err.message}" }
     }
   }
 
@@ -676,33 +893,25 @@ class GlobalInputService : AccessibilityService() {
 
     val (width, height) =
       Pair(screenSize.px.width.toFloat(), screenSize.px.height.toFloat())
-    val middleX = width / 2f
 
-    val (startY, endY) =
-      when {
-        up && isHomeScreenActive -> {
-          Pair(
-            mousePointerLayout.y.toFloat(),
-            max(mousePointerLayout.y.toFloat() - (height * 0.42f), 0f),
-          )
-        }
+    // Scroll where the pointer is, not in the middle of the screen.
+    val pointerX = mousePointerLayout.x.toFloat().coerceIn(1f, width - 1f)
+    val distance = height * 0.35f
+    var startY = mousePointerLayout.y.toFloat().coerceIn(1f, height - 1f)
+    var endY = if (up) startY - distance else startY + distance
 
-        up -> {
-          Pair(height - 5f, height * 0.42f)
-        }
-
-        else -> {
-          Pair(
-            mousePointerLayout.y.toFloat(),
-            mousePointerLayout.y.toFloat() + (height * 0.5f),
-          )
-        }
-      }
+    if (up && endY < 1f) {
+      startY = height * 0.8f
+      endY = startY - distance
+    } else if (!up && endY > height - 1f) {
+      startY = height * 0.2f
+      endY = startY + distance
+    }
 
     val path =
       Path().apply {
-        moveTo(middleX, startY)
-        lineTo(middleX, endY)
+        moveTo(pointerX, startY)
+        lineTo(pointerX, endY)
       }
 
     val stroke = StrokeDescription(path, 0, 500)

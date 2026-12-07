@@ -43,6 +43,7 @@ class Application : Application() {
         log.info { "onCreate:${this::class.java.simpleName}" }
         DynamicColors.applyToActivitiesIfAvailable(this)
 
+        TlsClientIdentity.install(this)
         setStrictModePolicy()
 
     }

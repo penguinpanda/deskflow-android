@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ MIT License
+  ~
+  ~ Copyright (c) 2025 Jonathan Glanz
+  ~
+  ~ Permission is hereby granted, free of charge, to any person obtaining a copy
+  ~ of this software and associated documentation files (the "Software"), to deal
+  ~ in the Software without restriction, including without limitation the rights
+  ~ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  ~ copies of the Software, and to permit persons to whom the Software is
+  ~ furnished to do so, subject to the following conditions:
+  ~
+  ~ The above copyright notice and this permission notice shall be included in all
+  ~ copies or substantial portions of the Software.
+  ~
+  ~ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  ~ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  ~ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  ~ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  ~ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  ~ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  ~ SOFTWARE.
+  -->
+
+<resources>
+    <string name="ime_name">Deskflow</string>
+    <string name="app_name">Deskflow</string>
+    <string name="title_activity_settings">Deskflow 设置</string>
+
+    <string name="logo_content_desc">标志</string>
+
+    <string name="settings_screen_screen_name_placeholder">屏幕名称</string>
+    <string name="settings_screen_screen_address_placeholder">主机名或 IP 地址</string>
+    <string name="settings_screen_screen_port_placeholder">24800</string>
+    <string name="app_prefs_screen_server_use_tls">使用 TLS</string>
+    <string name="bottom_bar_connected">已连接\n%s</string>
+    <string name="bottom_bar_disconnected">未连接\n%s</string>
+
+    <string name="permission_dialog_title_required">需要权限</string>
+    <string name="permission_dialog_title_optional">授予权限</string>
+    <string name="permission_dialog_overlay_message">需要悬浮窗权限才能显示鼠标指针，按“打开设置”前往授权</string>
+    <string name="permission_dialog_dismissed_message">要正常使用 Deskflow for Android，必须启用这些权限。</string>
+    <string name="permission_dialog_buttons_open_settings">打开设置</string>
+    <string name="permission_dialog_accessibility_service_message">需要无障碍服务权限才能创建虚拟鼠标指针、响应键盘快捷键（例如打开任务切换器）并集成编辑控件。若未启用，Deskflow 将无法工作。</string>
+    <string name="settings_screen_instructions">输入 Deskflow 服务端的连接信息，由它控制本设备的输入。</string>
+    <string name="settings_screen_title"><![CDATA[连接键盘和鼠标]]></string>
+    <string name="button_cancel">取消</string>
+    <string name="button_save">保存</string>
+    <string name="button_done">完成</string>
+    <string name="settings_screen_screen_name_label">屏幕名称</string>
+    <string name="settings_screen_screen_address_label">主机名或 IP 地址</string>
+    <string name="settings_screen_screen_port_label">端口</string>
+    <string name="clipboard_item_label">Deskflow</string>
+    <string name="log_widget_toolbar_clear_logs">清除日志</string>
+    <string name="log_widget_toolbar_scroll_to_bottom">滚动到底部</string>
+    <string name="log_widget_title">日志</string>
+    <string name="log_widget_toolbar_filter_logs_label">筛选日志</string>
+    <string name="connection_status_widget_toolbar_stop">停止 Deskflow 客户端</string>
+    <string name="connection_status_widget_title">连接</string>
+    <string name="shortcuts_list_widget_toolbar_edit">编辑</string>
+    <string name="shortcuts_list_widget_title">快捷键</string>
+    <string name="app_toolbar_logo_desc">标志</string>
+    <string name="app_toolbar_button_settings">设置</string>
+    <string name="app_toolbar_button_start">启动</string>
+    <string name="app_toolbar_button_stop">停止</string>
+    <string name="connection_status_widget_enabled_label">客户端已启用</string>
+    <string name="connection_status_widget_enabled_value_true">运行中</string>
+    <string name="connection_status_widget_enabled_value_false">已停止</string>
+    <string name="connection_status_widget_connected_label">已连接</string>
+    <string name="shortcuts_list_widget_global_actions">全局操作</string>
+    <string name="shortcuts_list_widget_editor_actions">编辑操作</string>
+    <string name="log_widget_no_logs">暂无日志</string>
+    <string name="editor_playground_widget_title">输入测试区</string>
+    <string name="editor_playground_field_label">输入测试区</string>
+    <string name="editor_playground_instructions">此输入框用于测试键盘功能与能力。</string>
+    <string name="editor_playground_field_placeholder">输入任意文本…</string>
+    <string name="connection_status_widget_header_status_connecting">连接中…</string>
+    <string name="connection_status_widget_header_status_connected">已连接</string>
+    <string name="connection_status_widget_header_status_stopped">已停止</string>
+    <string name="global_input_service_notification_channel_name">Deskflow</string>
+    <string name="global_input_service_notification_channel_description">与 Deskflow 输入相关的通知</string>
+    <string name="global_input_service_notification_ime_not_setup">Deskflow 键盘当前未启用。</string>
+    <string name="global_input_service_notification_action_open_keyboard_settings">打开键盘设置</string>
+    <string name="toast_settings_saved">设置已保存。</string>
+    <string name="permission_dialog_notifications_message"><![CDATA[启用通知后才能查看 Deskflow 连接状态与剪贴板事件信息。]]></string>
+    <string name="permission_dialog_buttons_dismiss">忽略</string>
+    <string name="permission_dialog_nearby_devices_message">Deskflow 需要搜索网络中的附近设备。</string>
+    <string name="permission_dialog_ime_enabled_message">要使用 Deskflow，需要在系统设置中启用 Deskflow 键盘。</string>
+</resources>

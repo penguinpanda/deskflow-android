@@ -107,7 +107,12 @@ class ConnectionService : Service() {
 
       override fun setClipboardData(bundle: Bundle): Result {
         return catch({
-          val clipboardData = bundle.getSerializable("clipboardData",ClipboardData::class.java)
+          val clipboardData =
+            androidx.core.os.BundleCompat.getSerializable(
+              bundle,
+              "clipboardData",
+              ClipboardData::class.java,
+            )
           require(clipboardData != null) {
             "clipboardData was not valid in clipboard data bundle"
           }

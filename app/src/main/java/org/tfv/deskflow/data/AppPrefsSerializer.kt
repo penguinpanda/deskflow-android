@@ -47,11 +47,11 @@ object AppPrefsSerializer : Serializer<AppPrefs> {
         }
 
         screen = screenConfig {
-            name = SERVER_DEFAULT_SCREEN_NAME
+            name = "dby-w09"
             server = serverConfig {
-                address = SERVER_DEFAULT_ADDRESS
-                port = SERVER_DEFAULT_PORT
-                useTls = false
+                address = "192.168.31.35"
+                port = 24800
+                useTls = true
             }
         }
     }

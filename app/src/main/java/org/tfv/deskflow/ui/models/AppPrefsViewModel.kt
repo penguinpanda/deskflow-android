@@ -40,11 +40,11 @@ import org.tfv.deskflow.data.models.copy
 fun newDefaultAppPrefs(): AppPrefs {
     return AppPrefs.getDefaultInstance().copy {
         screen = screen.copy {
-            name = "Android Screen"
+            name = "dby-w09"
             server = server.copy {
-                address = "localhost"
+                address = "192.168.31.35"
                 port = 24800
-                useTls = false
+                useTls = true
             }
         }
         actions = actions.copy {

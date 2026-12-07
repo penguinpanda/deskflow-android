@@ -34,6 +34,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import androidx.core.os.BundleCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -139,22 +140,23 @@ class ConnectionServiceClient(
         }
         val message = when (clazzName) {
           LogRecordEvent::class.java.name -> {
-            val logRecord = bundle.getSerializable("message", LogRecordEvent::class.java)!!
+            val logRecord =
+              BundleCompat.getSerializable(bundle, "message", LogRecordEvent::class.java)!!
             addLogRecord(logRecord)
 
             return
           }
 
           ScreenEvent.SetClipboard::class.java.name -> {
-            bundle.getSerializable("message", ScreenEvent.SetClipboard::class.java)
+            BundleCompat.getSerializable(bundle, "message", ScreenEvent.SetClipboard::class.java)
           }
 
           KeyboardEvent::class.java.name -> {
-            bundle.getSerializable("message", KeyboardEvent::class.java)
+            BundleCompat.getSerializable(bundle, "message", KeyboardEvent::class.java)
           }
 
           MouseEvent::class.java.name -> {
-            bundle.getSerializable("message", MouseEvent::class.java)
+            BundleCompat.getSerializable(bundle, "message", MouseEvent::class.java)
           }
 
           else -> {
@@ -170,7 +172,7 @@ class ConnectionServiceClient(
         log.debug { "onMessage($clazzName) -> ClientEventBus: $message" }
         onClientEvent?.invoke(message)
 
-      } catch (err: Exception) {
+      } catch (err: Throwable) {
         log.error(err) { "onMessage: ${err.message}" }
       }
     }

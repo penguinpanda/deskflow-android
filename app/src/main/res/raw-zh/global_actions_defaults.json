@@ -1,0 +1,17 @@
+[
+  { "actionId": 1, "label": "返回", "defaultShortcutKeys": ["Escape"], "ignoreIME": true },
+  { "actionId": 2, "label": "主屏幕", "defaultShortcutKeys": ["Control+h", "Meta+h", "Super+h"], "ignoreIME": true },
+  { "actionId": 3, "label": "最近任务", "defaultShortcutKeys": ["Alt+Tab", "Meta+Tab", "Super+Tab"], "ignoreIME": true },
+  { "actionId": 4, "label": "通知栏", "defaultShortcutKeys": ["Control+0", "Meta+0", "Super+0"], "ignoreIME": true },
+  { "actionId": 5, "label": "快捷设置", "defaultShortcutKeys": ["Control+,", "Meta+,", "Super+,"], "ignoreIME": true },
+  { "actionId": 6, "label": "电源菜单", "defaultShortcutKeys": [], "ignoreIME": true },
+  { "actionId": 8, "label": "锁定屏幕", "defaultShortcutKeys": ["Control+L", "Meta+L", "Super+L"], "ignoreIME": true },
+  { "actionId": 9, "label": "截图", "defaultShortcutKeys": ["Control+4", "Meta+4", "Super+4"], "ignoreIME": true },
+  { "actionId": 10, "label": "耳机键", "defaultShortcutKeys": [], "ignoreIME": true },
+  { "actionId": 13, "label": "无障碍快捷键", "defaultShortcutKeys": ["Control+;", "Meta+;", "Super+;"], "ignoreIME": true },
+  { "actionId": 16, "label": "方向键上", "defaultShortcutKeys": ["Up"], "ignoreIME": true },
+  { "actionId": 17, "label": "方向键下", "defaultShortcutKeys": ["Down"], "ignoreIME": true },
+  { "actionId": 18, "label": "方向键左", "defaultShortcutKeys": ["Left"], "ignoreIME": true },
+  { "actionId": 19, "label": "方向键右", "defaultShortcutKeys": ["Right"], "ignoreIME": true },
+  { "actionId": 20, "label": "方向键确定", "defaultShortcutKeys": ["Control+Return", "Meta+Return", "Super+Return", "Return"], "ignoreIME": false }
+]

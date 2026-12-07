@@ -179,7 +179,10 @@ fun RootScreen(appState: IAppState) {
                 notificationsPermissionState.launchPermissionRequest()
               },
             )
-          } else if (!nearbyDevicesPermissionState.status.isGranted) {
+          } else if (
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+              !nearbyDevicesPermissionState.status.isGranted
+          ) {
             PermissionsNeededDialog(
               text = R.string.permission_dialog_nearby_devices_message,
               onClick = {

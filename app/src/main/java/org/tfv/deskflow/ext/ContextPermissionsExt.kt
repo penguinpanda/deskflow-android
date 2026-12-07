@@ -55,9 +55,16 @@ import org.tfv.deskflow.client.util.logging.KLoggingManager
 
 private val log = KLoggingManager.logger("ContextPermissions")
 
-/** Check if draw overlays is enabled for the app */
+/**
+ * Check if draw overlays is enabled for the app.
+ *
+ * NOTE(DBY-W09 build): Huawei/HarmonyOS refuses to grant SYSTEM_ALERT_WINDOW to sideloaded apps,
+ * which used to block the whole UI behind an un-dismissable "grant overlay" dialog.
+ * An AccessibilityService is always allowed to add TYPE_ACCESSIBILITY_OVERLAY windows, and that is
+ * the only overlay type this app uses, so the system permission is not actually required here.
+ */
 fun Context.canDrawOverlays(): Boolean {
-  return Settings.canDrawOverlays(this)
+  return true
 }
 
 fun Context.requestOverlayPermission() {

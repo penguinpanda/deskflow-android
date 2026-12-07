@@ -1,0 +1,12 @@
+[
+  { "actionId": 1, "label": "全选", "defaultShortcutKeys": ["Control+a", "Super+a", "Meta+a"] },
+  { "actionId": 2, "label": "复制", "defaultShortcutKeys": ["Control+c", "Meta+c", "Super+c"] },
+  { "actionId": 3, "label": "剪切", "defaultShortcutKeys": ["Control+x", "Meta+x", "Super+x"] },
+  { "actionId": 4, "label": "粘贴", "defaultShortcutKeys": ["Control+v", "Meta+v", "Super+v"] },
+  { "actionId": 5, "label": "光标左移扩展选择", "specialKey": "Left" },
+  { "actionId": 6, "label": "光标右移扩展选择", "specialKey": "Right" },
+  { "actionId": 7, "label": "退格", "specialKey": "BackSpace" },
+  { "actionId": 8, "label": "删除", "specialKey": "Delete" },
+  { "actionId": 9, "label": "撤销", "defaultShortcutKeys": ["Control+z", "Meta+z", "Super+z"] },
+  { "actionId": 10, "label": "重做", "defaultShortcutKeys": ["Control+Shift+z", "Meta+Shift+z", "Super+Shift+z"] }
+]

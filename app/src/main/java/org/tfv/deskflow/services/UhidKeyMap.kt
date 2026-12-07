@@ -40,8 +40,13 @@ object UhidKeyMap {
     }
     shiftedSpecials[keysym.toChar()]?.let { return it }
 
-    // 特殊键（X11 keysym 0xFFxx）
+    // 特殊键（X11 keysym 0xFFxx）；同时兼容以 ASCII 控制码形式发来的情况
     return when (keysym) {
+      0x08 -> 0x2A // BackSpace（ASCII BS）
+      0x09 -> 0x2B // Tab（ASCII HT）
+      0x0D -> 0x28 // Return（ASCII CR）
+      0x1B -> 0x29 // Escape（ASCII ESC）
+      0x7F -> 0x4C // Delete（ASCII DEL）
       0xFF0D, 0xFF8D -> 0x28 // Return / KP_Enter
       0xFF1B -> 0x29 // Escape
       0xFF08 -> 0x2A // BackSpace

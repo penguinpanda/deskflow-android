@@ -27,6 +27,11 @@ public class UhidBridge {
     static int buttons = 0;
     static int lastX = -1;
     static int lastY = -1;
+    static int virtualX = -1;
+    static int virtualY = -1;
+
+    /** 0..1: how much of the remaining distance one event is allowed to cover. */
+    static final double DAMPING = 0.55;
     static int mods = 0;
     static final LinkedHashSet<Integer> pressed = new LinkedHashSet<>();
 
@@ -41,16 +46,23 @@ public class UhidBridge {
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
         log("listening on 127.0.0.1:" + PORT);
         while (true) {
-            Socket socket = server.accept();
+            final Socket socket = server.accept();
             log("client connected: " + socket.getRemoteSocketAddress());
-            try {
-                handle(socket);
-            } catch (Exception e) {
-                log("client error: " + e);
-            } finally {
-                try { socket.close(); } catch (IOException ignored) {}
-                log("client disconnected");
-            }
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        handle(socket);
+                    } catch (Exception e) {
+                        log("client error: " + e);
+                    } finally {
+                        try { socket.close(); } catch (IOException ignored) {}
+                        log("client disconnected");
+                    }
+                }
+            });
+            worker.setDaemon(true);
+            worker.start();
         }
     }
 
@@ -76,13 +88,24 @@ public class UhidBridge {
             case "M": {
                 int x = Integer.parseInt(parts[1]);
                 int y = Integer.parseInt(parts[2]);
-                if (lastX < 0) { lastX = x; lastY = y; return; }
-                int dx = x - lastX;
-                int dy = y - lastY;
-                lastX = x;
-                lastY = y;
-                if (dx == 0 && dy == 0) return;
-                sendMouseMoveSmooth(dx, dy);
+                if (virtualX < 0) {
+                    virtualX = x;
+                    virtualY = y;
+                    return;
+                }
+                // Damped approach: move only part of the remaining gap per event. The cursor still
+                // converges on the target (Deskflow keeps sending absolute positions), but each
+                // step is smaller, so Android's pointer acceleration barely kicks in.
+                int gapX = x - virtualX;
+                int gapY = y - virtualY;
+                if (gapX == 0 && gapY == 0) return;
+                int stepX = (int) Math.round(gapX * DAMPING);
+                int stepY = (int) Math.round(gapY * DAMPING);
+                if (stepX == 0) stepX = gapX > 0 ? 1 : -1;
+                if (stepY == 0) stepY = gapY > 0 ? 1 : -1;
+                virtualX += stepX;
+                virtualY += stepY;
+                sendMouseMoveSmooth(stepX, stepY);
                 break;
             }
             case "B": {

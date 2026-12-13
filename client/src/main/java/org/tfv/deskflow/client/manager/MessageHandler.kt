@@ -414,7 +414,7 @@ class MessageHandler(
   companion object {
     // The server sends CALV every "heartbeat" ms (5s in our config). Four missed heartbeats mean
   // the link is gone, and waiting longer leaves the app in a zombie connected state.
-  private const val KEEP_ALIVE_TIMEOUT: Long = 20000L
+  private const val KEEP_ALIVE_TIMEOUT: Long = 60000L
     private val log =
       KLoggingManager.forwardingLogger(MessageHandler::class.java.simpleName)
   }

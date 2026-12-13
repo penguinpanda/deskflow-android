@@ -141,7 +141,7 @@ pwsh -File tools/windows/fix-adb-interface-guid.ps1   # 需管理员
 
 ### 2. 自愈计划任务
 
-换口、拔插、平板重启后，上面的 GUID 和 UHID 桥接都可能失效。装一个计划任务每 2 分钟自检：
+换口、拔插、平板重启后，上面的 GUID 和 UHID 桥接都可能失效。装一个计划任务在**设备接入时**自检：
 
 ```powershell
 pwsh -File tools/windows/install-watchdog.ps1   # 需管理员，执行一次

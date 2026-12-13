@@ -30,24 +30,13 @@ public class UhidBridge {
     static int virtualX = -1;
     static int virtualY = -1;
 
-    /** Movement loop period and the physical distance it may cover per tick (~3000 units/s). */
-    static final long TICK_MS = 8;
-    static final int MAX_STEP_PER_TICK = 24;
-
-    /** Acceleration curve reported by dumpsys input for this device. */
-    static final double ACCEL_SCALE = 1.0;
-    static final double ACCEL_LOW = 500.0;
-    static final double ACCEL_HIGH = 3000.0;
-    static final double ACCEL_FACTOR = 3.0;
+    /** 0..1: how much of the remaining distance one event is allowed to cover. */
+    static final double DAMPING = 0.55;
 
     /** Latest absolute target reported by the client, used to catch up once movement stops. */
     static volatile int targetX = -1;
     static volatile int targetY = -1;
     static volatile long lastMoveAt = 0;
-
-    /** Logical screen size, used to recognise "pointer pushed against an edge". */
-    static int screenW = 0;
-    static int screenH = 0;
     static int mods = 0;
     static final LinkedHashSet<Integer> pressed = new LinkedHashSet<>();
 
@@ -55,7 +44,6 @@ public class UhidBridge {
         log("starting bridge");
         out = createDevice("Deskflow Virtual Input", descriptor());
         log("composite device created");
-        readScreenSize();
         Thread.sleep(1500);
 
         ServerSocket server = new ServerSocket();
@@ -63,40 +51,37 @@ public class UhidBridge {
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
         log("listening on 127.0.0.1:" + PORT);
 
-        // The input stack amplifies movement depending on how fast it arrives (scale 1..3 between
-        // 500 and 3000 units/s), so replaying Deskflow's absolute position one delta at a time
-        // never lands where intended. Instead drive the pointer from a fixed-rate loop and invert
-        // that acceleration curve: each tick asks for a small physical step and computes the
-        // report delta that produces it. The cursor then tracks the target 1:1.
-        Thread mover = new Thread(new Runnable() {
+        // Damped movement keeps the cursor calm while the hand moves, but it can stop short of the
+        // last reported position. Once the client stops sending (pointer at rest), walk the
+        // remaining distance so the cursor always ends exactly where Deskflow asked it to be.
+        Thread catchUp = new Thread(new Runnable() {
             @Override
             public void run() {
                 while (true) {
                     try {
-                        Thread.sleep(TICK_MS);
+                        Thread.sleep(12);
                         if (targetX < 0 || virtualX < 0) continue;
+                        if (System.currentTimeMillis() - lastMoveAt < 30) continue;
                         int gapX = targetX - virtualX;
                         int gapY = targetY - virtualY;
                         if (gapX == 0 && gapY == 0) continue;
-                        int stepX = clampInt(gapX, -MAX_STEP_PER_TICK, MAX_STEP_PER_TICK);
-                        int stepY = clampInt(gapY, -MAX_STEP_PER_TICK, MAX_STEP_PER_TICK);
-                        int reportX = inverseAcceleration(stepX);
-                        int reportY = inverseAcceleration(stepY);
-                        synchronized (UhidBridge.class) {
-                            sendMouse(reportX, reportY, 0);
-                            virtualX += stepX;
-                            virtualY += stepY;
+                        try {
+                            synchronized (UhidBridge.class) {
+                                sendMouseMoveSmooth(gapX, gapY);
+                                virtualX = targetX;
+                                virtualY = targetY;
+                            }
+                        } catch (IOException e) {
+                            log("catch-up failed: " + e);
                         }
                     } catch (InterruptedException ignored) {
                         return;
-                    } catch (IOException e) {
-                        // device may be gone while the tablet reboots
                     }
                 }
             }
         });
-        mover.setDaemon(true);
-        mover.start();
+        catchUp.setDaemon(true);
+        catchUp.start();
         while (true) {
             final Socket socket = server.accept();
             log("client connected: " + socket.getRemoteSocketAddress());
@@ -143,20 +128,30 @@ public class UhidBridge {
                 targetX = x;
                 targetY = y;
                 lastMoveAt = System.currentTimeMillis();
-                // Touching an edge is the only moment where the real cursor position is known for
-                // certain: it is clamped at 0 or at the last pixel. Overshoot into the edge and
-                // adopt that position, which wipes out any drift accumulated while moving.
-                if (screenW > 0 && screenH > 0) {
-                    if (x <= 0) { pinAxis(-1, true); virtualX = 0; }
-                    else if (x >= screenW - 1) { pinAxis(1, true); virtualX = screenW - 1; }
-                    if (y <= 0) { pinAxis(-1, false); virtualY = 0; }
-                    else if (y >= screenH - 1) { pinAxis(1, false); virtualY = screenH - 1; }
-                }
                 if (virtualX < 0) {
                     virtualX = x;
                     virtualY = y;
+                    return;
                 }
-                // The mover thread walks towards targetX/targetY at its own pace.
+                // Damped approach: move only part of the remaining gap per event. The cursor still
+                // converges on the target (Deskflow keeps sending absolute positions), but each
+                // step is smaller, so Android's pointer acceleration barely kicks in.
+                int gapX;
+                int gapY;
+                int stepX;
+                int stepY;
+                synchronized (UhidBridge.class) {
+                    gapX = x - virtualX;
+                    gapY = y - virtualY;
+                    if (gapX == 0 && gapY == 0) return;
+                    stepX = (int) Math.round(gapX * DAMPING);
+                    stepY = (int) Math.round(gapY * DAMPING);
+                    if (stepX == 0) stepX = gapX > 0 ? 1 : -1;
+                    if (stepY == 0) stepY = gapY > 0 ? 1 : -1;
+                    virtualX += stepX;
+                    virtualY += stepY;
+                }
+                sendMouseMoveSmooth(stepX, stepY);
                 break;
             }
             case "B": {
@@ -212,94 +207,17 @@ public class UhidBridge {
      * fly. Split the movement into small steps: each report is then seen as a slow move and the
      * cursor tracks the finger much more naturally.
      */
-    /** Drive the cursor hard into one edge so the system clamps it there. */
-    static void pinAxis(int dir, boolean horizontal) throws IOException {
-        int current = horizontal ? virtualX : virtualY;
-        int edge = dir < 0 ? 0 : (horizontal ? screenW - 1 : screenH - 1);
-        if (Math.abs(current - edge) <= 2) return; // already known to be there
-        for (int i = 0; i < 26; i++) {
-            if (horizontal) sendMouse(dir * 127, 0, 0);
-            else sendMouse(0, dir * 127, 0);
-        }
-    }
-
-    /** Current logical screen size, honouring the rotation (wm size always reports portrait). */
-    static void readScreenSize() {
-        try {
-            Process process = Runtime.getRuntime().exec(new String[]{
-                    "sh", "-c", "dumpsys window displays | grep -m1 'cur='"});
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line;
-            java.util.regex.Pattern current = java.util.regex.Pattern.compile("cur=(\\d+)x(\\d+)");
-            java.util.regex.Pattern any = java.util.regex.Pattern.compile("(\\d+)x(\\d+)");
-            while ((line = reader.readLine()) != null) {
-                java.util.regex.Matcher m = current.matcher(line);
-                if (!m.find()) m = any.matcher(line);
-                if (m.find(0) || m.hitEnd()) {
-                    screenW = Integer.parseInt(m.group(1));
-                    screenH = Integer.parseInt(m.group(2));
-                    break;
-                }
-            }
-            reader.close();
-            if (screenW <= 0 || screenH <= 0) {
-                screenW = 2560;
-                screenH = 1600;
-            }
-            log("screen size " + screenW + "x" + screenH);
-        } catch (Exception e) {
-            screenW = 2560;
-            screenH = 1600;
-            log("screen size probe failed, assuming " + screenW + "x" + screenH + ": " + e);
-        }
-    }
-
-    static int clampInt(int v, int lo, int hi) {
-        return Math.max(lo, Math.min(hi, v));
-    }
-
-    /** How much the input stack multiplies a movement that arrives at the given speed. */
-    static double accelerationFor(double unitsPerSecond) {
-        if (unitsPerSecond <= ACCEL_LOW) return ACCEL_SCALE;
-        if (unitsPerSecond >= ACCEL_HIGH) return ACCEL_SCALE * ACCEL_FACTOR;
-        double alpha = (unitsPerSecond - ACCEL_LOW) / (ACCEL_HIGH - ACCEL_LOW);
-        return ACCEL_SCALE * (1 + alpha * (ACCEL_FACTOR - 1));
-    }
-
-    /** Report delta that makes the system move "physical" units after its own acceleration. */
-    static int inverseAcceleration(int physical) {
-        double seconds = TICK_MS / 1000.0;
-        double delta = physical;
-        for (int i = 0; i < 12; i++) {
-            double factor = accelerationFor(delta / seconds);
-            if (factor <= 0) break;
-            delta = physical / factor;
-        }
-        return clampInt((int) Math.round(delta), -127, 127);
-    }
-
     static void sendMouseMoveSmooth(int dx, int dy) throws IOException {
-        // 8 units per report with a gap between reports keeps the reported velocity under the
-        // input stack's acceleration curve. Bursting several reports back to back looks like one
-        // huge jump to InputReader and gets amplified, which is what made the cursor overshoot.
-        final int step = 8;
+        final int step = 12;
         int remainingX = dx;
         int remainingY = dy;
         int guard = 0;
-        while ((remainingX != 0 || remainingY != 0) && guard++ < 400) {
+        while ((remainingX != 0 || remainingY != 0) && guard++ < 200) {
             int sx = Math.max(-step, Math.min(step, remainingX));
             int sy = Math.max(-step, Math.min(step, remainingY));
             sendMouse(sx, sy, 0);
             remainingX -= sx;
             remainingY -= sy;
-            if (remainingX != 0 || remainingY != 0) {
-                try {
-                    Thread.sleep(3);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
         }
     }
 

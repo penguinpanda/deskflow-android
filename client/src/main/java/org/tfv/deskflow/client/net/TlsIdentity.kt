@@ -36,10 +36,15 @@ import javax.net.ssl.KeyManager
 object TlsIdentity {
   @Volatile
   private var installedKeyManagers: Array<KeyManager>? = null
+  @Volatile
+  private var installedServerCertificatePin: String? = null
 
-  fun install(keyManagers: Array<KeyManager>) {
+  fun install(keyManagers: Array<KeyManager>, serverCertificatePin: String? = null) {
     installedKeyManagers = keyManagers
+    installedServerCertificatePin = serverCertificatePin
   }
 
   fun keyManagers(): Array<KeyManager>? = installedKeyManagers
+
+  fun serverCertificatePin(): String? = installedServerCertificatePin
 }

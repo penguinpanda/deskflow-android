@@ -2,6 +2,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * UHID bridge: one composite HID device (mouse + keyboard) created on /dev/uhid,
@@ -21,6 +22,7 @@ public class UhidBridge {
     static final int UHID_CREATE2 = 11;
     static final int UHID_INPUT2 = 12;
     static final int PORT = 24801;
+    static final AtomicBoolean clientActive = new AtomicBoolean(false);
 
     static FileOutputStream out;
 
@@ -84,6 +86,11 @@ public class UhidBridge {
         catchUp.start();
         while (true) {
             final Socket socket = server.accept();
+            if (!clientActive.compareAndSet(false, true)) {
+                socket.close();
+                log("rejected extra client; one input owner is allowed");
+                continue;
+            }
             log("client connected: " + socket.getRemoteSocketAddress());
             Thread worker = new Thread(new Runnable() {
                 @Override
@@ -93,6 +100,8 @@ public class UhidBridge {
                     } catch (Exception e) {
                         log("client error: " + e);
                     } finally {
+                        releaseAllInputs();
+                        clientActive.set(false);
                         try { socket.close(); } catch (IOException ignored) {}
                         log("client disconnected");
                     }
@@ -119,7 +128,7 @@ public class UhidBridge {
         }
     }
 
-    static void dispatch(String line) throws IOException {
+    static synchronized void dispatch(String line) throws IOException {
         String[] parts = line.split("\\s+");
         switch (parts[0]) {
             case "M": {
@@ -177,24 +186,33 @@ public class UhidBridge {
             }
             case "KD": {
                 int usage = Integer.parseInt(parts[1]) & 0xFF;
+                if (usage == 0 || usage > 0x65) return;
                 pressed.remove(usage);
                 pressed.add(usage);
-                while (pressed.size() > 6) {
-                    Iterator<Integer> it = pressed.iterator();
-                    it.next();
-                    it.remove();
-                }
                 sendKeyboard();
                 break;
             }
             case "KU": {
                 int usage = Integer.parseInt(parts[1]) & 0xFF;
+                if (usage == 0 || usage > 0x65) return;
                 pressed.remove(usage);
                 sendKeyboard();
                 break;
             }
             default:
                 log("unknown command: " + line);
+        }
+    }
+
+    static synchronized void releaseAllInputs() {
+        try {
+            buttons = 0;
+            mods = 0;
+            pressed.clear();
+            sendMouse(0, 0, 0);
+            sendKeyboard();
+        } catch (IOException e) {
+            log("failed to release inputs: " + e);
         }
     }
 
@@ -237,6 +255,12 @@ public class UhidBridge {
         byte[] report = new byte[9];
         report[0] = 0x02;
         report[1] = (byte) mods;
+        if (pressed.size() > 6) {
+            // USB boot keyboard rollover indication: do not silently lose an older held key.
+            Arrays.fill(report, 3, 9, (byte) 0x01);
+            writeInput(report);
+            return;
+        }
         int index = 3;
         for (Integer usage : pressed) {
             if (index >= 9) break;

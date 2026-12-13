@@ -1,6 +1,8 @@
 package org.tfv.deskflow.services
 
 import java.io.PrintWriter
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import org.tfv.deskflow.client.util.logging.KLoggingManager
@@ -62,19 +64,19 @@ class UhidBridgeClient {
     try {
       val candidate = Socket()
       candidate.connect(InetSocketAddress(HOST, PORT), 800)
+      candidate.soTimeout = 1500
+      val input = BufferedReader(InputStreamReader(candidate.getInputStream(), Charsets.UTF_8))
+      if (input.readLine() != "READY") throw IllegalStateException("UHID bridge did not report READY")
+      candidate.soTimeout = 0
       socket = candidate
       writer = PrintWriter(candidate.getOutputStream(), true)
       // Socket.isConnected() stays true after the peer goes away, so a reader is the only reliable
       // way to notice that the bridge died. Without it the client keeps "connected" to a dead
       // socket and never reconnects when the bridge is restarted.
-      val input = candidate.getInputStream()
       readerThread =
         Thread({
           try {
-            val buffer = ByteArray(64)
-            while (input.read(buffer) >= 0) {
-              // The bridge only sends its READY banner; we just wait for EOF.
-            }
+            while (input.readLine() != null) { /* wait for bridge closure */ }
           } catch (_: Exception) {
             // treated as a disconnect below
           } finally {

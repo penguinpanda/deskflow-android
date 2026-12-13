@@ -38,6 +38,8 @@ Deskflow 服务端强制要求客户端证书。新增：
 - `app/src/main/java/org/tfv/deskflow/TlsClientIdentity.kt`：把 `res/raw` 里的 PEM 装进 KeyStore
 - `client/.../net/TlsIdentity.kt`：给 SSLEngine 提供 KeyManager/TrustManager
 - 私钥 **不入库**，用 `tools/gen-client-cert.ps1` 生成，指纹加入服务端 `trusted-clients`
+- 服务端证书链及主机名由 Android 信任库校验；网络安全配置允许系统 CA 和用户安装的 CA，不再无条件信任任意证书
+- 对私有、自签名或旧版 CN-only 服务端证书，可在 `.env` 配置叶证书 SHA-256 指纹固定；匹配的叶证书作为信任锚并校验有效期
 
 ## 五、输入注入
 
@@ -55,8 +57,8 @@ Deskflow 服务端强制要求客户端证书。新增：
 
 ## 七、已知限制
 
-1. 拖拽不是实时的（松手后回放），鸿蒙限制
-2. 原地长按会被判成点击（判定只看位移，待修）
+1. 无障碍回退模式的拖拽不是实时的（松手后回放），鸿蒙限制；UHID 模式走原生输入
+2. 无障碍回退模式原地长按会被判成点击（判定只看位移）；UHID 模式走原生输入
 3. PC 端中文输入法的候选词无法传递给平板（Deskflow 只转发按键）
 
 ## 八、本地配置（.env）
@@ -184,3 +186,7 @@ Android 对鼠标做**按事件/按帧的速度加速**，一次把整段位移�
 
 桥接断开退回无障碍注入时，之前因为 `mousePointerVisible = false`（HID 模式下隐藏过）
 导致所有移动被丢弃。现在检测到桥接消失会先重建指针。
+
+### 8. UHID 控制连接与按键复位
+
+UHID 桥接现在只接受一个控制连接，避免并发客户端争用共享键鼠状态；控制端断开时会发出鼠标按键、键盘按键及修饰键的全释放报告。Android 客户端必须读到 `READY` 才将桥接标记为已连接。

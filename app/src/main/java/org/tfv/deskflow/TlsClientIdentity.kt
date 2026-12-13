@@ -72,6 +72,9 @@ object TlsClientIdentity {
       KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         .apply { init(keyStore, password) }
 
-    TlsIdentity.install(keyManagerFactory.keyManagers)
+    TlsIdentity.install(
+      keyManagerFactory.keyManagers,
+      BuildConfig.DESKFLOW_SERVER_CERT_SHA256.takeIf(String::isNotBlank),
+    )
   }
 }

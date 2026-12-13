@@ -27,9 +27,8 @@
 package org.tfv.deskflow.client.net
 
 
-import java.security.cert.X509Certificate
-import javax.net.ssl.X509TrustManager
 import java.net.InetSocketAddress
+import java.security.MessageDigest
 import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
@@ -40,6 +39,10 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSession
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import java.security.cert.X509Certificate
+import java.security.KeyStore
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import org.tfv.deskflow.client.io.DynamicByteBuffer
@@ -79,7 +82,6 @@ class FullDuplexSocket(
   private var netOutBuffer: ByteBuffer? = null
   private var netInBuffer: ByteBuffer? = null
   private var appInBuffer: ByteBuffer? = null
-  private val trustManager = AllCertsTrustManager()
 
   /** Check if the socket thread is running */
   val isRunning: Boolean
@@ -248,10 +250,24 @@ class FullDuplexSocket(
             // Initialize SSL context and engine for client mode
             sslContext = SSLContext.getInstance("TLS")
             val sslContext = sslContext!!
-            sslContext.init(TlsIdentity.keyManagers(), arrayOf(trustManager), null)
+            // Use Android's CA store by default; a configured leaf pin is an
+            // explicit trust anchor for private or self-signed Deskflow servers.
+            val trustFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            trustFactory.init(null as KeyStore?)
+            val platformTrust = trustFactory.trustManagers.filterIsInstance<X509TrustManager>().first()
+            val certificatePin = TlsIdentity.serverCertificatePin()?.filter(Char::isLetterOrDigit)?.lowercase()
+            val trustManagers =
+              if (certificatePin.isNullOrBlank()) arrayOf(platformTrust)
+              else arrayOf(PinnedTrustManager(platformTrust, certificatePin))
+            sslContext.init(TlsIdentity.keyManagers(), trustManagers, null)
             sslEngine = sslContext.createSSLEngine(host, port)
             val sslEngine = sslEngine!!
             sslEngine.useClientMode = true
+            // Private/self-signed or CN-only certificates use the configured leaf pin.
+            // Without a pin, retain standard CA-chain and HTTPS host-name verification.
+            sslEngine.sslParameters = sslEngine.sslParameters.apply {
+              endpointIdentificationAlgorithm = if (certificatePin.isNullOrBlank()) "HTTPS" else ""
+            }
 
             sslEngine.beginHandshake()
             val session: SSLSession = sslEngine.session
@@ -421,24 +437,25 @@ class FullDuplexSocket(
 
   }
 
-  private class AllCertsTrustManager : X509TrustManager {
-    @Suppress("TrustAllX509TrustManager")
-    override fun checkServerTrusted(
-      chain: Array<X509Certificate>,
-      authType: String,
-    ) {
-
+  private class PinnedTrustManager(
+    private val delegate: X509TrustManager,
+    private val expectedPin: String,
+  ) : X509TrustManager {
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+      val leaf = chain.firstOrNull()
+        ?: throw java.security.cert.CertificateException("Deskflow server sent an empty certificate chain")
+      leaf.checkValidity()
+      val actual = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+        .joinToString("") { "%02x".format(it) }
+      if (!MessageDigest.isEqual(actual.toByteArray(), expectedPin.toByteArray())) {
+        throw java.security.cert.CertificateException("Deskflow server certificate pin mismatch")
+      }
     }
 
-    @Suppress("TrustAllX509TrustManager")
-    override fun checkClientTrusted(
-      chain: Array<X509Certificate>,
-      authType: String,
-    ) {
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+      delegate.checkClientTrusted(chain, authType)
 
-    }
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf() //
+    override fun getAcceptedIssuers(): Array<X509Certificate> = delegate.acceptedIssuers
   }
 
 }

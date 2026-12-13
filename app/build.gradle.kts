@@ -79,6 +79,16 @@ android {
     }
   }
   fun envOr(key: String, fallback: String): String = envValues[key] ?: fallback
+  fun quotedBuildConfig(key: String, fallback: String): String =
+    "\"${envOr(key, fallback).replace("\\", "\\\\").replace("\"", "\\\"").replace("\$", "\\\$")}\""
+  val serverPort = envOr("DESKFLOW_SERVER_PORT", "24800").toIntOrNull()
+    ?.takeIf { it in 1..32767 } ?: error("DESKFLOW_SERVER_PORT must be an integer from 1 to 32767")
+  val useTls = envOr("DESKFLOW_USE_TLS", "true").lowercase()
+    .takeIf { it == "true" || it == "false" } ?: error("DESKFLOW_USE_TLS must be true or false")
+  val serverCertPin = envOr("DESKFLOW_SERVER_CERT_SHA256", "").replace(":", "").lowercase()
+  require(serverCertPin.isEmpty() || serverCertPin.matches(Regex("[0-9a-f]{64}"))) {
+    "DESKFLOW_SERVER_CERT_SHA256 must be a SHA-256 certificate fingerprint (64 hex digits)"
+  }
 
   defaultConfig {
     applicationId = "org.tfv.deskflow"
@@ -94,22 +104,27 @@ android {
     buildConfigField(
       "String",
       "DESKFLOW_SCREEN_NAME",
-      "\"${envOr("DESKFLOW_SCREEN_NAME", "Deskflow-Android")}\"",
+      quotedBuildConfig("DESKFLOW_SCREEN_NAME", "Deskflow-Android"),
     )
     buildConfigField(
       "String",
       "DESKFLOW_SERVER_ADDRESS",
-      "\"${envOr("DESKFLOW_SERVER_ADDRESS", "")}\"",
+      quotedBuildConfig("DESKFLOW_SERVER_ADDRESS", ""),
     )
     buildConfigField(
       "int",
       "DESKFLOW_SERVER_PORT",
-      envOr("DESKFLOW_SERVER_PORT", "24800"),
+      serverPort.toString(),
     )
     buildConfigField(
       "boolean",
       "DESKFLOW_USE_TLS",
-      envOr("DESKFLOW_USE_TLS", "true"),
+      useTls,
+    )
+    buildConfigField(
+      "String",
+      "DESKFLOW_SERVER_CERT_SHA256",
+      quotedBuildConfig("DESKFLOW_SERVER_CERT_SHA256", ""),
     )
   }
   buildFeatures {

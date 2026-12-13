@@ -80,8 +80,8 @@ A **near** fully functional [Deskflow (deskflow.org)](https://deskflow.org) clie
   - Text (of any kind) is supported
   - __Bitmap is **NOT** supported currently, but is next on the list__
 - Pointer & gestures
-  - **UHID 模式**：系统光标、实时拖拽、惯性滚动、原生长按/双击，全部由 Android 原生输入栈处理
-  - **无障碍回退模式**：指针为自绘箭头；拖拽在松手时重放整条轨迹（鸿蒙上 `continueStroke` 无声失效）
+  - **UHID 模式**：系统光标、实时拖拽、滚动、长按/双击由 Android 原生输入栈处理
+  - **无障碍回退模式**：指针为自绘箭头；拖拽在松手时重放整条轨迹（鸿蒙上 `continueStroke` 无声失效）；原地长按可能表现为点击
 - Content scrolling
   - 滚轮可用（UHID 模式为原生滚轮；回退模式用 `ACTION_SCROLL` 节点滚动）
 - TLS / certificates
@@ -115,9 +115,17 @@ is the TLS configuration, described below.
 
 #### TLS/SSL Security
 
-TLS is supported, but individual client certificates are not.
-
-> **IMPORTANT**: TLS is Supported, but individual client certificates are not as shown in the screenshot below.
+This fork supports mutual TLS with a device-specific client certificate. The
+server certificate chain and host name are validated against Android's trusted
+certificate store. For a private Deskflow CA, install that CA as a trusted
+credential on the tablet. Android's network security configuration trusts
+system and user-installed CAs; the client does not accept arbitrary
+server certificates.
+For a legacy CN-only server certificate, set `DESKFLOW_SERVER_CERT_SHA256` in
+`.env` to the server leaf certificate's SHA-256 fingerprint (colons optional).
+When configured, the exact leaf certificate is the trust anchor and must match
+that pin (its validity dates are still checked); update the pin whenever the
+server certificate is renewed.
 
 ![Config Screenshot](docs/assets/screenshots/screenshot_tls_config.png)
 

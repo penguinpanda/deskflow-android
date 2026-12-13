@@ -208,16 +208,27 @@ public class UhidBridge {
      * cursor tracks the finger much more naturally.
      */
     static void sendMouseMoveSmooth(int dx, int dy) throws IOException {
-        final int step = 12;
+        // 8 units per report with a gap between reports keeps the reported velocity under the
+        // input stack's acceleration curve. Bursting several reports back to back looks like one
+        // huge jump to InputReader and gets amplified, which is what made the cursor overshoot.
+        final int step = 8;
         int remainingX = dx;
         int remainingY = dy;
         int guard = 0;
-        while ((remainingX != 0 || remainingY != 0) && guard++ < 200) {
+        while ((remainingX != 0 || remainingY != 0) && guard++ < 400) {
             int sx = Math.max(-step, Math.min(step, remainingX));
             int sy = Math.max(-step, Math.min(step, remainingY));
             sendMouse(sx, sy, 0);
             remainingX -= sx;
             remainingY -= sy;
+            if (remainingX != 0 || remainingY != 0) {
+                try {
+                    Thread.sleep(3);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 

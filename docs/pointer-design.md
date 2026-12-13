@@ -46,16 +46,17 @@ PointerVelocityControlParameters:
 ```
 Usage Page: Digitizers (0x0D)
 Usage: Stylus (0x20) / Touch Screen (0x04)
-Report: X, Y (16-bit absolute 0..32767), TipSwitch, InRange, Pressure
+Report: X, Y (16-bit absolute 0..32767), TipSwitch, InRange, (Pressure 可选)
 ```
 
 - **优点**
-  - 绝对定位，物理上不可能漂移
-  - 拖拽、长按、双击全部是 Android 原生触摸语义
-  - 若 hover 生效，还能显示系统光标（悬停＝InRange，不点击）
+  - 绝对定位，不存在相对位移导致的累计漂移；仍需校准坐标映射
+  - 按下后的拖拽、长按、双击走原生笔输入语义
+  - InRange 可能产生系统悬停光标，但“识别为 Stylus”和“显示鼠标箭头”必须分开验收
 - **风险**
   - 鸿蒙是否渲染 hover 光标未知（部分 ROM 只画一个小圆点）
   - 会被当成"触摸设备"，可能触发触摸模式（隐藏焦点框、出现点击涟漪）
+  - Digitizer 没有鼠标滚轮语义，滚轮仍需保留独立的 C 设备或另行设计
 - **依据**：系统里已经存在 `M-Pencil Keyboard` 输入设备，说明底层有手写笔支持
 - **验证成本**：约 20-30 分钟（写最小描述符 → push → 看有没有光标）
 
@@ -95,7 +96,7 @@ Report: X, Y (16-bit absolute 0..32767), TipSwitch, InRange, Pressure
 
 | | 绝对精度 | 系统光标 | 原生拖拽 | 原生滚轮 | 实现成本 | 风险 |
 |---|---|---|---|---|---|---|
-| A 触控笔 | ✅ | ❓待测 | ✅ | ✅ | 低 | 中 |
+| A 触控笔 | ✅可校准 | ❓待测 | ✅预期，待测 | ❌需保留 C | 低 | 中 |
 | B 无障碍 | ✅ | ❌自绘 | ❌回放 | ❌节点 | 极低 | 低 |
 | C 相对HID | ❌漂移 | ✅ | ✅ | ✅ | 已完成 | 已见顶 |
 | D 混合 | ✅点击 | ✅ | ❓ | ✅ | 中 | 中 |
@@ -104,10 +105,12 @@ Report: X, Y (16-bit absolute 0..32767), TipSwitch, InRange, Pressure
 
 ## 四、建议路线
 
-1. **先做 A 的探针**（30 分钟）
-   最小描述符只上报 X/Y + InRange，看两件事：
-   - 悬停时是否出现系统光标
-   - 按下时是否在正确位置触发点击
+1. **先做 A 的探针**（20-30 分钟）
+   最小描述符只上报 X/Y + TipSwitch + InRange，独立验证：
+   - 设备是否被识别为 Stylus
+   - 悬停是否产生误触
+   - 是否出现系统光标
+   - 绝对坐标点击、拖拽是否正确
 
 2. **根据结果分流**
    - 光标 + 点击都对 → 采用 A，问题彻底解决
@@ -115,14 +118,111 @@ Report: X, Y (16-bit absolute 0..32767), TipSwitch, InRange, Pressure
      另用一个相对鼠标设备只负责"画光标"（两者独立，互不干扰）
    - 都不对 → 回退 B，接受自绘光标
 
-3. **保留开关**
-   在应用里加一个"指针模式"选项：
-   - 精确优先（触控/无障碍）
-   - 手感优先（相对 HID）
+3. **保留桥接开关**
+   本轮不修改 Deskflow 应用，也不增加模式 UI。通过桥接启动参数启用探针；
+   不启用时完全保持当前 C 行为。
 
 ---
 
-## 五、当前状态
+## 五、A 最小探针
+
+基线保持 `04d0465`。探针只在桥接层额外注册一个独立 Digitizer，不修改现有鼠标 HID：
+
+```powershell
+pwsh -File tools/uhid/build-and-start.ps1 -StylusProbe
+```
+
+HID 状态转换必须保持独立：
+
+```text
+进入范围：InRange=1, TipSwitch=0
+悬停移动：更新 X/Y，TipSwitch 保持 0
+按下：    InRange=1, TipSwitch=1
+拖动：    TipSwitch=1，持续更新 X/Y
+释放：    TipSwitch=0，InRange 保持 1
+离开：    InRange=0, TipSwitch=0
+```
+
+探针只接收 `M x y` 和主键 `B 1 0|1`。探针模式会忽略滚轮，因为本轮不把
+Digitizer 滚轮视为既有能力。键盘继续走原来的复合 HID。
+
+### 验收结果必须独立记录
+
+| 结果项 | 测试 | 通过标准 |
+|---|---|---|
+| `device_identity` | `adb shell getevent -lp` | 出现 `Deskflow Virtual Stylus`，能力含 `BTN_TOOL_PEN`、`ABS_X/Y` |
+| `hover_no_touch` | 不按键移动 | 不产生点击或触摸涟漪 |
+| `hover_cursor` | 不按键移动 | 系统是否绘制并跟随指针；没有也不能判为点击失败 |
+| `absolute_click` | 中心、四角、边缘点击 | 实际点击位置与目标一致 |
+| `native_drag` | 按住并连续移动 | 拖动连续且释放后不残留按下 |
+| `stylus_double_long` | 双击、长按 | 系统按原生笔输入正确识别 |
+
+`device_identity` 通过不等于 `hover_cursor` 通过。A 的结论必须分别记录
+`hover_cursor`、`absolute_click`、`native_drag` 三项，再决定是否进入 A+C。
+
+回退到当前 C 行为只需不带开关重新启动：
+
+```powershell
+pwsh -File tools/uhid/build-and-start.ps1
+```
+
+---
+
+## 六、当前状态
 
 - 代码已回滚到 `04d0465`（阻尼 + 补位 + 节流 + 贴边校准），可用但仍有漂移
 - 补偿式方案（`377b314`）已确认不可行，保留在历史里备查
+
+
+---
+
+## 六、探针实测结果（2026-12-13）
+
+已经用 `tools/uhid/StylusProbe.java` 在平板上验证过虚拟手写笔方案。
+
+### 结论一：设备能被正确识别
+
+```
+Deskflow Virtual Stylus
+  KEY (0001): BTN_DIGI  BTN_TOUCH
+  ABS (0003): ABS_X (0..32767)  ABS_Y (0..32767)  ABS_PRESSURE (0..255)
+dumpsys input: Classes: TOUCH | EXTERNAL, Sources: 0x00006002 (STYLUS|MOUSE)
+toolType=2 (STYLUS)
+```
+
+### 结论二：悬停不产生光标
+
+发送 InRange=1、TipSwitch=0 的悬停事件后，屏幕上**没有出现任何指针图标**
+（连续截图对比确认）。系统把这个设备当作"外部触摸设备"，不会为它绘制悬停指针。
+
+**影响**：手写笔方案无法单独替代鼠标光标。
+
+### 结论三：按下需要压力值
+
+只设置 TipSwitch=1、压力为 0 时，系统仍判定为 `isHovering=true`（不触发点击）。
+补上 `pressure=200` 后才变成 `isHovering=false, pressure=0.784`，真正产生触摸。
+
+### 结论四：坐标空间是竖屏的
+
+设备被当作**外部触摸设备**，系统没有对它应用屏幕旋转：
+
+```
+发送 raw (20007, 6617)
+cooked (976.9, 517.0)   →  x 按 1600 缩放，y 按 2560 缩放
+```
+
+也就是说系统认为它的坐标空间是 **1600×2560（竖屏）**，而屏幕是 2560×1600（横屏）。
+后果：
+
+- 横向只能覆盖屏幕左侧 `1600/2560 = 62.5%`，右侧 37.5% 根本无法点到
+- 纵向范围 2560 超过屏幕高度，部分区域落在屏幕外
+
+### 综合判断
+
+| 需求 | 虚拟手写笔 |
+|---|---|
+| 绝对坐标点击 | ⚠️ 可行，但必须先解决竖屏/横屏坐标映射 |
+| 悬停光标 | ❌ 不支持 |
+| 全屏覆盖 | ❌ 当前描述符只能覆盖 62.5% 宽度 |
+
+**结论**：手写笔不能单独承担指针职责，但**可以承担"精确点击"**。

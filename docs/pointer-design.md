@@ -160,6 +160,38 @@ Digitizer 滚轮视为既有能力。键盘继续走原来的复合 HID。
 `device_identity` 通过不等于 `hover_cursor` 通过。A 的结论必须分别记录
 `hover_cursor`、`absolute_click`、`native_drag` 三项，再决定是否进入 A+C。
 
+### 2026-12-13 探针实测
+
+当前 Pen 描述符的实测结果：
+
+| 结果项 | 结果 | 证据 |
+|---|---|---|
+| `device_identity` | ✅（动态识别为 Stylus） | `Sources=0x00006002`，InputReader `toolType=2`，Hover 状态有效 |
+| `hover_no_touch` | ✅ | `isHovering=true`，`Last Cooked Button State=0`，没有产生点击 |
+| `hover_cursor` | ✅ | 抓屏差分在定位坐标出现约 `102x102` 的独立指针图层 |
+| `absolute_click` | ✅（仅在可达坐标范围） | 将指针定位到桌面“工具”文件夹并完成原生点击 |
+| `native_drag` | ✅ | 按住连续移动后设置页面发生连续滚动，释放后按钮状态恢复 0 |
+| `full_screen_range` | ❌ | 横屏宽 2560，但该设备的 InputReader X 最大只有 1599 |
+
+`getevent -lp` 的静态 capability 显示 `BTN_DIGI`、`BTN_TOUCH`、`ABS_X/Y`，
+没有列出 `BTN_TOOL_PEN`；但实际 InRange 输入后 InputReader 明确给出
+`toolType=2` 和 `isHovering=true`。因此不能只凭 capability 列表判定失败。
+
+当前阻塞点不是 Hover 或点击语义，而是 `OrientationAware=false`：
+
+```text
+DisplayViewport: 2560x1600, rotation=1
+Deskflow Virtual Stylus:
+  DeviceType: POINTER
+  OrientationAware: false
+  X: max=1599
+  Y: max=2559
+```
+
+尝试把顶层 Usage 改成 Touch Screen 后，设备仍被分类为 POINTER，
+`INPUT_PROP_DIRECT` 也没有出现，因此该改动已回滚。A 目前不能覆盖横屏右侧
+约 960 像素，不应作为完整替代 C 的方案。
+
 回退到当前 C 行为只需不带开关重新启动：
 
 ```powershell
@@ -256,3 +288,39 @@ cooked (1599.375, 2559.000)   ← 被钳死在竖屏范围
 | B 无障碍 | 绝对 | ❌自绘 | 回放 | ✅ | 可行 |
 | C 相对HID | 漂移 | ✅ | 原生 | ✅ | 已到极限 |
 | D 混合 | 点击绝对 / 光标漂移 | ✅ | 原生 | ✅ | 可做，但光标与落点会不一致 |
+
+
+---
+
+## 八、最终决定（2026-12-13）
+
+**选择：保留系统光标（相对 HID），接受偶发漂移。**
+
+理由：
+
+1. 绝对光标在本机型上不存在——连华为自家的 M-Pencil 都是相对鼠标设备
+   （`M-Pencil Mouse: REL_X / REL_Y`），说明系统只用 REL 事件驱动指针
+2. 无障碍注入虽然绝对精确，但没有系统光标，且拖拽只能回放，手感差距明显
+3. 漂移是可感知但不致命的：**把指针推到任意屏幕边缘即可清零**（边缘校准）
+
+### 当前实现（`04d0465`）
+
+| 机制 | 作用 |
+|---|---|
+| 阻尼 0.55 | 每帧只走剩余距离的 55%，压低速度、减少加速介入 |
+| 补位线程 | 静止 30ms 后走完剩余距离，保证落点 |
+| 报告节流 | 每 8 单位、间隔 3ms，避免一帧内合并成大幅位移 |
+| 贴边校准 | 触碰边缘时强行冲边并重置内部坐标，清除累积漂移 |
+
+### 使用建议
+
+- **出现偏移时**：把指针推到屏幕任意一条边（尤其左上角），再回来即可
+- **桥接卡住时**：`pwsh -File tools/windows/ensure-input-pipeline.ps1`
+- **速度偏快/偏慢**：调 `DAMPING`（0.40 更慢、0.70 更跟手）
+
+### 已排除的方案（不要重复尝试）
+
+- ❌ 手写笔绝对坐标：系统不作旋转适配，只能覆盖 62.5% 宽度
+- ❌ IDC 覆盖：`/data/system/devices` 不存在且不可创建
+- ❌ 按 AOSP 公式反解加速：鸿蒙实现与 AOSP 不一致，导致冲边
+- ❌ 拆分小步：按帧合并后无效

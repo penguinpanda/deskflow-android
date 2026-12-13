@@ -32,6 +32,11 @@ public class UhidBridge {
 
     /** 0..1: how much of the remaining distance one event is allowed to cover. */
     static final double DAMPING = 0.55;
+
+    /** Latest absolute target reported by the client, used to catch up once movement stops. */
+    static volatile int targetX = -1;
+    static volatile int targetY = -1;
+    static volatile long lastMoveAt = 0;
     static int mods = 0;
     static final LinkedHashSet<Integer> pressed = new LinkedHashSet<>();
 
@@ -45,6 +50,38 @@ public class UhidBridge {
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
         log("listening on 127.0.0.1:" + PORT);
+
+        // Damped movement keeps the cursor calm while the hand moves, but it can stop short of the
+        // last reported position. Once the client stops sending (pointer at rest), walk the
+        // remaining distance so the cursor always ends exactly where Deskflow asked it to be.
+        Thread catchUp = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (true) {
+                    try {
+                        Thread.sleep(12);
+                        if (targetX < 0 || virtualX < 0) continue;
+                        if (System.currentTimeMillis() - lastMoveAt < 30) continue;
+                        int gapX = targetX - virtualX;
+                        int gapY = targetY - virtualY;
+                        if (gapX == 0 && gapY == 0) continue;
+                        try {
+                            synchronized (UhidBridge.class) {
+                                sendMouseMoveSmooth(gapX, gapY);
+                                virtualX = targetX;
+                                virtualY = targetY;
+                            }
+                        } catch (IOException e) {
+                            log("catch-up failed: " + e);
+                        }
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                }
+            }
+        });
+        catchUp.setDaemon(true);
+        catchUp.start();
         while (true) {
             final Socket socket = server.accept();
             log("client connected: " + socket.getRemoteSocketAddress());
@@ -88,6 +125,9 @@ public class UhidBridge {
             case "M": {
                 int x = Integer.parseInt(parts[1]);
                 int y = Integer.parseInt(parts[2]);
+                targetX = x;
+                targetY = y;
+                lastMoveAt = System.currentTimeMillis();
                 if (virtualX < 0) {
                     virtualX = x;
                     virtualY = y;
@@ -96,15 +136,21 @@ public class UhidBridge {
                 // Damped approach: move only part of the remaining gap per event. The cursor still
                 // converges on the target (Deskflow keeps sending absolute positions), but each
                 // step is smaller, so Android's pointer acceleration barely kicks in.
-                int gapX = x - virtualX;
-                int gapY = y - virtualY;
-                if (gapX == 0 && gapY == 0) return;
-                int stepX = (int) Math.round(gapX * DAMPING);
-                int stepY = (int) Math.round(gapY * DAMPING);
-                if (stepX == 0) stepX = gapX > 0 ? 1 : -1;
-                if (stepY == 0) stepY = gapY > 0 ? 1 : -1;
-                virtualX += stepX;
-                virtualY += stepY;
+                int gapX;
+                int gapY;
+                int stepX;
+                int stepY;
+                synchronized (UhidBridge.class) {
+                    gapX = x - virtualX;
+                    gapY = y - virtualY;
+                    if (gapX == 0 && gapY == 0) return;
+                    stepX = (int) Math.round(gapX * DAMPING);
+                    stepY = (int) Math.round(gapY * DAMPING);
+                    if (stepX == 0) stepX = gapX > 0 ? 1 : -1;
+                    if (stepY == 0) stepY = gapY > 0 ? 1 : -1;
+                    virtualX += stepX;
+                    virtualY += stepY;
+                }
                 sendMouseMoveSmooth(stepX, stepY);
                 break;
             }

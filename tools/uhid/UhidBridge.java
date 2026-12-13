@@ -37,6 +37,10 @@ public class UhidBridge {
     static volatile int targetX = -1;
     static volatile int targetY = -1;
     static volatile long lastMoveAt = 0;
+
+    /** Logical screen size, used to recognise "pointer pushed against an edge". */
+    static int screenW = 0;
+    static int screenH = 0;
     static int mods = 0;
     static final LinkedHashSet<Integer> pressed = new LinkedHashSet<>();
 
@@ -44,6 +48,7 @@ public class UhidBridge {
         log("starting bridge");
         out = createDevice("Deskflow Virtual Input", descriptor());
         log("composite device created");
+        readScreenSize();
         Thread.sleep(1500);
 
         ServerSocket server = new ServerSocket();
@@ -128,6 +133,15 @@ public class UhidBridge {
                 targetX = x;
                 targetY = y;
                 lastMoveAt = System.currentTimeMillis();
+                // Touching an edge is the only moment where the real cursor position is known for
+                // certain: it is clamped at 0 or at the last pixel. Overshoot into the edge and
+                // adopt that position, which wipes out any drift accumulated while moving.
+                if (screenW > 0 && screenH > 0) {
+                    if (x <= 0) { pinAxis(-1, true); virtualX = 0; }
+                    else if (x >= screenW - 1) { pinAxis(1, true); virtualX = screenW - 1; }
+                    if (y <= 0) { pinAxis(-1, false); virtualY = 0; }
+                    else if (y >= screenH - 1) { pinAxis(1, false); virtualY = screenH - 1; }
+                }
                 if (virtualX < 0) {
                     virtualX = x;
                     virtualY = y;
@@ -207,6 +221,48 @@ public class UhidBridge {
      * fly. Split the movement into small steps: each report is then seen as a slow move and the
      * cursor tracks the finger much more naturally.
      */
+    /** Drive the cursor hard into one edge so the system clamps it there. */
+    static void pinAxis(int dir, boolean horizontal) throws IOException {
+        int current = horizontal ? virtualX : virtualY;
+        int edge = dir < 0 ? 0 : (horizontal ? screenW - 1 : screenH - 1);
+        if (Math.abs(current - edge) <= 2) return; // already known to be there
+        for (int i = 0; i < 26; i++) {
+            if (horizontal) sendMouse(dir * 127, 0, 0);
+            else sendMouse(0, dir * 127, 0);
+        }
+    }
+
+    /** Current logical screen size, honouring the rotation (wm size always reports portrait). */
+    static void readScreenSize() {
+        try {
+            Process process = Runtime.getRuntime().exec(new String[]{
+                    "sh", "-c", "dumpsys window displays | grep -m1 'cur='"});
+            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            String line;
+            java.util.regex.Pattern current = java.util.regex.Pattern.compile("cur=(\\d+)x(\\d+)");
+            java.util.regex.Pattern any = java.util.regex.Pattern.compile("(\\d+)x(\\d+)");
+            while ((line = reader.readLine()) != null) {
+                java.util.regex.Matcher m = current.matcher(line);
+                if (!m.find()) m = any.matcher(line);
+                if (m.find(0) || m.hitEnd()) {
+                    screenW = Integer.parseInt(m.group(1));
+                    screenH = Integer.parseInt(m.group(2));
+                    break;
+                }
+            }
+            reader.close();
+            if (screenW <= 0 || screenH <= 0) {
+                screenW = 2560;
+                screenH = 1600;
+            }
+            log("screen size " + screenW + "x" + screenH);
+        } catch (Exception e) {
+            screenW = 2560;
+            screenH = 1600;
+            log("screen size probe failed, assuming " + screenW + "x" + screenH + ": " + e);
+        }
+    }
+
     static void sendMouseMoveSmooth(int dx, int dy) throws IOException {
         // 8 units per report with a gap between reports keeps the reported velocity under the
         // input stack's acceleration curve. Bursting several reports back to back looks like one

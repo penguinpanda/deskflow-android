@@ -25,6 +25,7 @@ class UhidBridgeClient {
   @Volatile private var writer: PrintWriter? = null
   @Volatile private var running = false
   private var connectThread: Thread? = null
+  private var readerThread: Thread? = null
 
   val isConnected: Boolean
     get() = socket?.isConnected == true && writer != null
@@ -63,6 +64,29 @@ class UhidBridgeClient {
       candidate.connect(InetSocketAddress(HOST, PORT), 800)
       socket = candidate
       writer = PrintWriter(candidate.getOutputStream(), true)
+      // Socket.isConnected() stays true after the peer goes away, so a reader is the only reliable
+      // way to notice that the bridge died. Without it the client keeps "connected" to a dead
+      // socket and never reconnects when the bridge is restarted.
+      val input = candidate.getInputStream()
+      readerThread =
+        Thread({
+          try {
+            val buffer = ByteArray(64)
+            while (input.read(buffer) >= 0) {
+              // The bridge only sends its READY banner; we just wait for EOF.
+            }
+          } catch (_: Exception) {
+            // treated as a disconnect below
+          } finally {
+            if (socket === candidate) {
+              log.warn { "UHID bridge went away, reconnecting" }
+              closeQuietly()
+            }
+          }
+        }, "uhid-bridge-reader").apply {
+          isDaemon = true
+          start()
+        }
       log.info { "UHID bridge connected on $HOST:$PORT" }
     } catch (err: Exception) {
       log.debug { "UHID bridge unavailable: ${err.message}" }

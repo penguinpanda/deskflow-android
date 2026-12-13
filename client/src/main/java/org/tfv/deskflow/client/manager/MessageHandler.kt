@@ -368,12 +368,19 @@ class MessageHandler(
         keepAliveServerTimestamp > 0L &&
           milliSinceLastKeepAlive > KEEP_ALIVE_TIMEOUT
       ) {
-        // NOTE(DBY-W09 build): Deskflow servers do not send CALV on idle connections,
-        // so a timeout here is not proof that the peer is gone. Keep the session and let the
-        // socket read loop detect a real disconnect instead of tearing down a healthy link.
-        log.debug {
-          "No keep alive from server for ${milliSinceLastKeepAlive}ms (keeping connection alive)"
+        // The server sends CALV every "heartbeat" ms (5s in our config), so a long silence means
+        // the socket is dead even though the local side still believes it is connected: the
+        // Wi-Fi may have dropped while the tablet slept, and the read loop never sees the close.
+        // Without this the app stays in a zombie "connected" state and the pointer never arrives.
+        log.warn {
+          "No traffic from server for ${milliSinceLastKeepAlive}ms, forcing a reconnect"
         }
+        try {
+          socket.close()
+        } catch (e: Exception) {
+          log.warn { "Failed to close the stalled socket: $e" }
+        }
+        return@Callable null
       }
 
       scheduleKeepAliveCheck()
@@ -405,10 +412,9 @@ class MessageHandler(
   }
 
   companion object {
-    // NOTE(DBY-W09 build): Deskflow 1.27 only sends CALV periodically when its
-  // "heartbeat" option is enabled. With the stock 7s timeout a working connection was torn
-  // down every few seconds, so allow generous slack before declaring the server dead.
-  private const val KEEP_ALIVE_TIMEOUT: Long = 45000L
+    // The server sends CALV every "heartbeat" ms (5s in our config). Four missed heartbeats mean
+  // the link is gone, and waiting longer leaves the app in a zombie connected state.
+  private const val KEEP_ALIVE_TIMEOUT: Long = 20000L
     private val log =
       KLoggingManager.forwardingLogger(MessageHandler::class.java.simpleName)
   }

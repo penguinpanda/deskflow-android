@@ -356,3 +356,62 @@ uid=2000(shell) groups=...,3011(uhid)   ← shell 在 uhid 组，有写权限
 UHID 与 UINPUT 的创建设备路径不同，**系统对两者的归类可能不同**。
 如果 uinput 设备被判为 internal，旋转就会被应用，覆盖问题随之解决。
 待验证。
+
+
+---
+
+## 十、uinput 实验结果（2026-12-13）
+
+按计划用 NDK 编译了一个 uinput 探针（`tools/uhid/pen_probe.c`），走 uinput 而非 uhid 创建设备。
+
+### 期望
+
+UHID 与 UINPUT 是两条不同的设备创建路径，希望 uinput 设备被判定为 **internal**，
+从而让系统应用屏幕旋转，解决横屏只覆盖 62.5% 的问题。
+
+### 结果：没有区别
+
+```
+Deskflow Virtual Pen U
+  Classes: TOUCH | EXTERNAL
+  Device 191:
+    IsExternal: true
+    Sources: 0x00006002
+    Motion Ranges:
+      X: max=1599.000     ← 仍然是竖屏宽度
+      Y: max=2559.000
+```
+
+uinput 与 uhid 创建的设备分类完全一致，`OrientationAware` 依然是 false，
+坐标依旧被归一化到竖屏 1600×2560。
+
+### 结论
+
+**A 方案在无 root 的前提下不可行**：无法让系统为这个虚拟触摸设备应用屏幕旋转，
+右侧 37.5% 的屏幕区域无法通过绝对坐标触及。
+
+要修复必须满足以下之一，均不可得：
+
+- 写 IDC 文件（`/data/system/devices/idc`，需 root 或 system 权限）
+- 修改 `ro.sf.hwrotation` / 显示自然朝向（需 root）
+- 系统签名应用 + 修改 InputReader 配置
+
+### 最终状态
+
+| 验收项 | 结果 |
+|---|---|
+| hover_cursor | ✅ 有（圆形悬停指示器，位置精确） |
+| absolute_click | ✅ 精确 |
+| native_drag | ✅ 可用 |
+| 全屏覆盖 | ❌ 仅 62.5% |
+
+**决定：回到 C（相对 HID + 阻尼 + 贴边校准），接受漂移。**
+
+---
+
+## 十一、附带修复：重连看门狗
+
+实测发现 Deskflow **只对"正在使用"的屏幕发送 CALV 心跳**，空闲客户端可以静默一分多钟。
+之前把超时设成 20s/60s 会导致空闲时每 20~60 秒断线重连一次。
+
+现改为 **120 秒**：既不会空闲churn，又能在平板休眠导致 socket 假死时自动恢复。

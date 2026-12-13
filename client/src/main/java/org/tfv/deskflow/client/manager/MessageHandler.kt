@@ -414,7 +414,10 @@ class MessageHandler(
   companion object {
     // The server sends CALV every "heartbeat" ms (5s in our config). Four missed heartbeats mean
   // the link is gone, and waiting longer leaves the app in a zombie connected state.
-  private const val KEEP_ALIVE_TIMEOUT: Long = 60000L
+  // Deskflow only sends CALV regularly to the screen that is in use, so an idle client can be
+  // silent for a minute or two. Two minutes is long enough to avoid churn while still catching a
+  // socket that died while the tablet slept.
+  private const val KEEP_ALIVE_TIMEOUT: Long = 120000L
     private val log =
       KLoggingManager.forwardingLogger(MessageHandler::class.java.simpleName)
   }

@@ -30,8 +30,15 @@ public class UhidBridge {
     static int virtualX = -1;
     static int virtualY = -1;
 
-    /** 0..1: how much of the remaining distance one event is allowed to cover. */
-    static final double DAMPING = 0.55;
+    /** Movement loop period and the physical distance it may cover per tick (~3000 units/s). */
+    static final long TICK_MS = 8;
+    static final int MAX_STEP_PER_TICK = 24;
+
+    /** Acceleration curve reported by dumpsys input for this device. */
+    static final double ACCEL_SCALE = 1.0;
+    static final double ACCEL_LOW = 500.0;
+    static final double ACCEL_HIGH = 3000.0;
+    static final double ACCEL_FACTOR = 3.0;
 
     /** Latest absolute target reported by the client, used to catch up once movement stops. */
     static volatile int targetX = -1;
@@ -56,37 +63,40 @@ public class UhidBridge {
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
         log("listening on 127.0.0.1:" + PORT);
 
-        // Damped movement keeps the cursor calm while the hand moves, but it can stop short of the
-        // last reported position. Once the client stops sending (pointer at rest), walk the
-        // remaining distance so the cursor always ends exactly where Deskflow asked it to be.
-        Thread catchUp = new Thread(new Runnable() {
+        // The input stack amplifies movement depending on how fast it arrives (scale 1..3 between
+        // 500 and 3000 units/s), so replaying Deskflow's absolute position one delta at a time
+        // never lands where intended. Instead drive the pointer from a fixed-rate loop and invert
+        // that acceleration curve: each tick asks for a small physical step and computes the
+        // report delta that produces it. The cursor then tracks the target 1:1.
+        Thread mover = new Thread(new Runnable() {
             @Override
             public void run() {
                 while (true) {
                     try {
-                        Thread.sleep(12);
+                        Thread.sleep(TICK_MS);
                         if (targetX < 0 || virtualX < 0) continue;
-                        if (System.currentTimeMillis() - lastMoveAt < 30) continue;
                         int gapX = targetX - virtualX;
                         int gapY = targetY - virtualY;
                         if (gapX == 0 && gapY == 0) continue;
-                        try {
-                            synchronized (UhidBridge.class) {
-                                sendMouseMoveSmooth(gapX, gapY);
-                                virtualX = targetX;
-                                virtualY = targetY;
-                            }
-                        } catch (IOException e) {
-                            log("catch-up failed: " + e);
+                        int stepX = clampInt(gapX, -MAX_STEP_PER_TICK, MAX_STEP_PER_TICK);
+                        int stepY = clampInt(gapY, -MAX_STEP_PER_TICK, MAX_STEP_PER_TICK);
+                        int reportX = inverseAcceleration(stepX);
+                        int reportY = inverseAcceleration(stepY);
+                        synchronized (UhidBridge.class) {
+                            sendMouse(reportX, reportY, 0);
+                            virtualX += stepX;
+                            virtualY += stepY;
                         }
                     } catch (InterruptedException ignored) {
                         return;
+                    } catch (IOException e) {
+                        // device may be gone while the tablet reboots
                     }
                 }
             }
         });
-        catchUp.setDaemon(true);
-        catchUp.start();
+        mover.setDaemon(true);
+        mover.start();
         while (true) {
             final Socket socket = server.accept();
             log("client connected: " + socket.getRemoteSocketAddress());
@@ -145,27 +155,8 @@ public class UhidBridge {
                 if (virtualX < 0) {
                     virtualX = x;
                     virtualY = y;
-                    return;
                 }
-                // Damped approach: move only part of the remaining gap per event. The cursor still
-                // converges on the target (Deskflow keeps sending absolute positions), but each
-                // step is smaller, so Android's pointer acceleration barely kicks in.
-                int gapX;
-                int gapY;
-                int stepX;
-                int stepY;
-                synchronized (UhidBridge.class) {
-                    gapX = x - virtualX;
-                    gapY = y - virtualY;
-                    if (gapX == 0 && gapY == 0) return;
-                    stepX = (int) Math.round(gapX * DAMPING);
-                    stepY = (int) Math.round(gapY * DAMPING);
-                    if (stepX == 0) stepX = gapX > 0 ? 1 : -1;
-                    if (stepY == 0) stepY = gapY > 0 ? 1 : -1;
-                    virtualX += stepX;
-                    virtualY += stepY;
-                }
-                sendMouseMoveSmooth(stepX, stepY);
+                // The mover thread walks towards targetX/targetY at its own pace.
                 break;
             }
             case "B": {
@@ -261,6 +252,30 @@ public class UhidBridge {
             screenH = 1600;
             log("screen size probe failed, assuming " + screenW + "x" + screenH + ": " + e);
         }
+    }
+
+    static int clampInt(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** How much the input stack multiplies a movement that arrives at the given speed. */
+    static double accelerationFor(double unitsPerSecond) {
+        if (unitsPerSecond <= ACCEL_LOW) return ACCEL_SCALE;
+        if (unitsPerSecond >= ACCEL_HIGH) return ACCEL_SCALE * ACCEL_FACTOR;
+        double alpha = (unitsPerSecond - ACCEL_LOW) / (ACCEL_HIGH - ACCEL_LOW);
+        return ACCEL_SCALE * (1 + alpha * (ACCEL_FACTOR - 1));
+    }
+
+    /** Report delta that makes the system move "physical" units after its own acceleration. */
+    static int inverseAcceleration(int physical) {
+        double seconds = TICK_MS / 1000.0;
+        double delta = physical;
+        for (int i = 0; i < 12; i++) {
+            double factor = accelerationFor(delta / seconds);
+            if (factor <= 0) break;
+            delta = physical / factor;
+        }
+        return clampInt((int) Math.round(delta), -127, 127);
     }
 
     static void sendMouseMoveSmooth(int dx, int dy) throws IOException {

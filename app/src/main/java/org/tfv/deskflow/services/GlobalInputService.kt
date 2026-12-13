@@ -508,7 +508,11 @@ class GlobalInputService : AccessibilityService() {
       }
       MouseEvent.Type.Down -> uhidBridge.button(1, true)
       MouseEvent.Type.Up -> uhidBridge.button(1, false)
-      MouseEvent.Type.Wheel -> uhidBridge.wheel(event.y)
+      MouseEvent.Type.Wheel -> {
+        if (event.y != 0) uhidBridge.wheel(event.y)
+        // Deskflow carries the tilt wheel in the x component of the wheel message.
+        if (event.x != 0) uhidBridge.tilt(event.x)
+      }
     }
   }
 

@@ -98,6 +98,9 @@ class UhidBridgeClient {
 
   fun wheel(delta: Int) = send("W $delta")
 
+  /** Horizontal wheel (tilt), same unit as [wheel]: 120 per notch. */
+  fun tilt(delta: Int) = send("T $delta")
+
   fun modifiers(mask: Int) = send("KM $mask")
 
   fun key(usage: Int, down: Boolean) = send(if (down) "KD $usage" else "KU $usage")

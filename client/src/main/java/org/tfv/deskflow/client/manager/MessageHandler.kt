@@ -117,15 +117,20 @@ class MessageHandler(
 
   /** Called on dispose to clean up resources. */
   override fun onDispose() {
-    synchronized(this) {
-      ClientEventBus.off(this::onClientEvent)
-      cancelKeepAliveCheck(true)
-      listOf(scheduledExecutor, messageExecutor)
-        .filter { !it.isShutdown }
-        .forEach {
-          it.shutdownNow()
-          it.awaitTermination(5, TimeUnit.SECONDS)
-        }
+    ClientEventBus.off(this::onClientEvent)
+    // cancelKeepAliveCheck() takes this lock, so the executors must be shut down *outside* it:
+    // awaiting termination while holding the lock made the scheduled task block on that same lock
+    // until awaitTermination timed out, and the old handler then kept running - two live handlers
+    // meant two Deskflow connections and two bridge clients at once.
+    cancelKeepAliveCheck(true)
+    val executors = listOf(scheduledExecutor, messageExecutor).filter { !it.isShutdown }
+    executors.forEach { it.shutdownNow() }
+    executors.forEach {
+      try {
+        it.awaitTermination(2, TimeUnit.SECONDS)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
     }
   }
 
